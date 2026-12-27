@@ -38,7 +38,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -191,63 +190,58 @@ fun NoiseGaugeDial(
                     }
                 }
 
-                // Smooth tapered needle
-                val needleAngleDeg = startAngle + sweepTotal * (animatedDb / 100f).coerceIn(0f, 1f)
-                val nRad = needleAngleDeg * (PI / 180.0)
-                val perpRad = nRad + PI / 2.0
-                val needleLen = radius - 16.dp.toPx()
-                val tailLen = 12.dp.toPx()
-                val baseHalfW = 3.2.dp.toPx()
-
-                val tip = Offset(
-                    cx + (cos(nRad) * needleLen).toFloat(),
-                    cy + (sin(nRad) * needleLen).toFloat()
-                )
-                val tail = Offset(
-                    cx - (cos(nRad) * tailLen).toFloat(),
-                    cy - (sin(nRad) * tailLen).toFloat()
-                )
-                val leftBase = Offset(
-                    cx + (cos(perpRad) * baseHalfW).toFloat(),
-                    cy + (sin(perpRad) * baseHalfW).toFloat()
-                )
-                val rightBase = Offset(
-                    cx - (cos(perpRad) * baseHalfW).toFloat(),
-                    cy - (sin(perpRad) * baseHalfW).toFloat()
-                )
-
-                val needlePath = Path().apply {
-                    moveTo(tip.x, tip.y)
-                    lineTo(leftBase.x, leftBase.y)
-                    lineTo(tail.x, tail.y)
-                    lineTo(rightBase.x, rightBase.y)
-                    close()
+                // Glowing indicator bead riding smoothly along the gradient arc (zero overlap with center number!)
+                if (hasReading) {
+                    val beadAngleDeg = startAngle + sweepTotal * (animatedDb / 100f).coerceIn(0f, 1f)
+                    val bRad = beadAngleDeg * (PI / 180.0)
+                    val bx = cx + (cos(bRad) * radius).toFloat()
+                    val by = cy + (sin(bRad) * radius).toFloat()
+                    val beadColor = when {
+                        animatedDb < 55f -> c.mint
+                        animatedDb < 75f -> c.amber
+                        else -> c.coral
+                    }
+                    // Outer soft halo
+                    drawCircle(
+                        color = beadColor.copy(alpha = if (c.isDark) 0.28f else 0.22f),
+                        radius = 12.5.dp.toPx(),
+                        center = Offset(bx, by)
+                    )
+                    // Crisp inner ring
+                    drawCircle(
+                        color = c.card,
+                        radius = 7.2.dp.toPx(),
+                        center = Offset(bx, by)
+                    )
+                    drawCircle(
+                        color = beadColor,
+                        radius = 7.2.dp.toPx(),
+                        center = Offset(bx, by),
+                        style = Stroke(width = 3.2.dp.toPx())
+                    )
                 }
-                drawPath(needlePath, color = if (hasReading) c.coral else c.textMuted)
-                drawCircle(color = c.card, radius = 7.dp.toPx(), center = Offset(cx, cy))
-                drawCircle(color = if (hasReading) c.coral else c.textMuted, radius = 4.5.dp.toPx(), center = Offset(cx, cy))
             }
 
-            // Big clean integer dB readout nested under the pivot
+            // Big clean integer dB readout completely unobstructed inside the spacious arch
             Row(
                 verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.padding(bottom = 0.dp)
+                modifier = Modifier.padding(bottom = 14.dp)
             ) {
                 Text(
                     text = if (hasReading) kotlin.math.round(displayDb).toInt().toString() else "--",
-                    fontSize = 44.sp,
+                    fontSize = 48.sp,
                     fontWeight = FontWeight.Bold,
                     color = c.textPrimary,
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-                    letterSpacing = (-1).sp
+                    letterSpacing = (-1.5).sp
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "dB",
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     color = c.textSecondary,
-                    modifier = Modifier.padding(bottom = 7.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
         }
