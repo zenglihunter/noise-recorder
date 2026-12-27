@@ -25,8 +25,17 @@ class AudioMathAndDebouncerTest {
         assertEquals(62f, AudioMath.toPositiveDb(-33f, 0f), 0.01f)
         assertEquals(72f, AudioMath.toPositiveDb(-33f, 10f), 0.01f)
         assertEquals(42f, AudioMath.toPositiveDb(-33f, -20f), 0.01f)
-        assertEquals(25f, AudioMath.toPositiveDb(-90f, -10f), 0.01f)
+        // Lower clamp is now 10f so quiet bedrooms can map down to 10-20 dB tiers
+        assertEquals(10f, AudioMath.toPositiveDb(-90f, -10f), 0.01f)
         assertEquals(115f, AudioMath.toPositiveDb(0f, 30f), 0.01f)
+    }
+
+    @Test
+    fun ambientLevelsAndOneDecimalFormattingMatchExpectations() {
+        assertEquals("31.3", AudioMath.formatDbOneDecimal(-63.7f, 0f))
+        assertEquals("轻声耳语", AudioMath.ambientLevelForPositiveDb(31.3f).label)
+        assertEquals("明显脚步/拖椅", AudioMath.ambientLevelForPositiveDb(71.4f).label)
+        assertEquals("强烈轰鸣", AudioMath.ambientLevelForPositiveDb(105f).label)
     }
 
     @Test

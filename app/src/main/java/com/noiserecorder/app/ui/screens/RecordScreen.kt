@@ -54,20 +54,25 @@ import com.noiserecorder.app.audio.AudioMath
 import com.noiserecorder.app.model.LiveRecordingSnapshot
 import com.noiserecorder.app.model.NoiseEvent
 import com.noiserecorder.app.model.RecordingState
+import com.noiserecorder.app.ui.components.AmbientReferenceSheet
+import com.noiserecorder.app.ui.components.NoiseGaugeDial
 import com.noiserecorder.app.ui.components.RollingLoudnessChart
 import com.noiserecorder.app.ui.theme.AppTheme
 import kotlin.math.roundToInt
 
 /**
- * Effortless consumer-first Recording screen:
- * Open app -> tap big red Record button immediately with zero configuration required.
- * Shows positive estimated dB only, auto-scaled spiky loudness curve, and noise event log.
- * Threshold & live headphone monitoring live inside a collapsed "更多调节" panel.
+ * Consumer-first Recording & Live Sound Meter screen:
+ * - Opens straight into live foreground ambient monitoring (gauge dial + 1-decimal dB + Chinese sound label)
+ * - No file written until user taps the big red "开始录音" button
+ * - Tapping "参考分贝 ?" shows the full Chinese ambient reference table highlighting current level
+ * - Keeps metrics simple (peak + event count)
  */
 @Composable
 fun RecordScreen(
     snapshot: LiveRecordingSnapshot,
     calibrationOffset: Float,
+    hasMicPermission: Boolean,
+    onRequestPermission: () -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onResumeRecording: () -> Unit,
@@ -83,6 +88,19 @@ fun RecordScreen(
     val isRecording = snapshot.state == RecordingState.RECORDING
     val isPaused = snapshot.state == RecordingState.PAUSED_INTERRUPTED
     var showAdvanced by remember { mutableStateOf(false) }
+    var showRefSheet by remember { mutableStateOf(false) }
+
+    // Choose active reading stream: RecordingService while recording, foreground AmbientMonitor while idle
+    val liveHasReading = when {
+        isRecording -> snapshot.hasLiveReading
+        !isPaused -> snapshot.ambientHasReading
+        else -> false
+    }
+    val liveDbfs = if (isRecording) snapshot.currentDbfs else snapshot.ambientDbfs
+    val livePositiveDb = AudioMath.toPositiveDb(liveDbfs, calibrationOffset)
+    val liveRollingPoints = if (isRecording || isPaused) snapshot.rollingPoints else snapshot.ambientRollingPoints
+    val hasPeak = snapshot.sessionPeakDbfs > AudioMath.MIN_DBFS + 0.5f
+    val peakPositiveDb = if (hasPeak) AudioMath.toPositiveDb(snapshot.sessionPeakDbfs, calibrationOffset) else null
 
     Column(
         modifier = modifier
@@ -90,7 +108,7 @@ fun RecordScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         snapshot.storageWarningMessage?.let { msg ->
             AlertBanner(text = msg, isError = true)
@@ -98,125 +116,110 @@ fun RecordScreen(
         snapshot.interruptionMessage?.let { msg ->
             AlertBanner(text = msg, isError = false)
         }
+        if (snapshot.ambientMicBusy && !isRecording && !isPaused) {
+            AlertBanner(text = "麦克风暂时被其他应用占用，稍后自动恢复监测", isError = false)
+        }
 
-        // Clean Hero Readout Card (positive estimated dB only, zero toggle clutter)
+        // Hero Sound Meter Gauge Card (dial + 1-decimal dB + live Chinese sound description)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .background(c.card)
                 .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
-                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
+            NoiseGaugeDial(
+                displayDb = livePositiveDb,
+                hasReading = liveHasReading,
+                onReferenceClick = { showRefSheet = true }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Compact simple metrics row (status on left, session peak & count on right)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.plotBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left: Big positive dB readout + subtle "估算参考" badge
-                Column {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        val readoutText = if (snapshot.hasLiveReading && isRecording) {
-                            AudioMath.formatDbNumber(snapshot.currentDbfs, calibrationOffset)
-                        } else {
-                            "--"
-                        }
-                        Text(
-                            text = readoutText,
-                            fontSize = 54.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = c.textPrimary,
-                            lineHeight = 56.sp,
-                            letterSpacing = (-1).sp
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "dB",
-                            fontSize = 18.sp,
-                            color = c.textSecondary,
-                            modifier = Modifier.padding(bottom = 9.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "参考分贝",
-                        fontSize = 11.sp,
-                        color = c.textSecondary,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(c.surfaceAlt)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    isRecording -> c.coral
+                                    isPaused -> c.amber
+                                    liveHasReading -> c.mint
+                                    else -> c.textMuted
+                                }
+                            )
                     )
-                }
-
-                // Right: Peak (tap to reset) + Trigger count
-                Column(horizontalAlignment = Alignment.End) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onResetPeak() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        Text("本次峰值", fontSize = 12.sp, color = c.textSecondary)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "重置峰值",
-                            tint = c.textMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    val peakText = if (snapshot.sessionPeakDbfs <= AudioMath.MIN_DBFS + 0.5f) {
-                        "-- dB"
-                    } else {
-                        AudioMath.formatDbWithUnit(snapshot.sessionPeakDbfs, calibrationOffset)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val statusText = when {
+                        isRecording -> "录音中 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)}"
+                        isPaused -> "已暂停 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)}"
+                        !hasMicPermission -> "未授权麦克风"
+                        liveHasReading -> "实时监测中 · 未保存"
+                        else -> "准备监测..."
                     }
                     Text(
-                        text = peakText,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = c.mintBright
-                    )
-                    Text(
-                        text = "记录噪音 ${snapshot.events.size} 次",
+                        text = statusText,
                         fontSize = 12.sp,
-                        color = c.textMuted
+                        color = if (isRecording) c.textPrimary else c.textSecondary,
+                        fontFamily = if (isRecording || isPaused) FontFamily.Monospace else FontFamily.SansSerif
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Recording status line
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isRecording -> c.coral
-                                isPaused -> c.amber
-                                else -> c.textMuted
-                            }
+                // Simple peak + count (tap to reset peak during recording)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isRecording || hasPeak) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onResetPeak() }
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "峰值 ${if (hasPeak) AudioMath.formatDbOneDecimalWithUnit(snapshot.sessionPeakDbfs, calibrationOffset) else "--"}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.mintBright
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "重置峰值",
+                                tint = c.textMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    } else if (!hasMicPermission) {
+                        Text(
+                            text = "去授权",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.mintBright,
+                            modifier = Modifier.clickable { onRequestPermission() }
                         )
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                val statusText = when {
-                    isRecording -> {
-                        val started = AudioMath.formatClock(snapshot.startEpochMs)
-                        "录音中 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)} · $started 开始"
+                    } else {
+                        Text(
+                            text = "点录音才保存",
+                            fontSize = 11.sp,
+                            color = c.textMuted
+                        )
                     }
-                    isPaused -> "已暂停 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)}"
-                    else -> "点下方按钮直接开始录音"
                 }
-                Text(
-                    text = statusText,
-                    fontSize = 13.sp,
-                    color = if (isRecording) c.textPrimary else c.textSecondary,
-                    fontFamily = if (isRecording || isPaused) FontFamily.Monospace else FontFamily.SansSerif
-                )
             }
         }
 
@@ -230,7 +233,7 @@ fun RecordScreen(
                     onClick = onResumeRecording,
                     modifier = Modifier
                         .weight(1f)
-                        .height(60.dp),
+                        .height(54.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = c.mint,
@@ -245,7 +248,7 @@ fun RecordScreen(
                     onClick = onStopRecording,
                     modifier = Modifier
                         .weight(1f)
-                        .height(60.dp),
+                        .height(54.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = c.coral,
@@ -262,7 +265,7 @@ fun RecordScreen(
                 onClick = { if (isRecording) onStopRecording() else onStartRecording() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
+                    .height(54.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isRecording) c.coralDark else c.coral,
@@ -273,18 +276,18 @@ fun RecordScreen(
                 Icon(
                     imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
                     contentDescription = null,
-                    modifier = Modifier.size(if (isRecording) 24.dp else 18.dp)
+                    modifier = Modifier.size(if (isRecording) 22.dp else 18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (isRecording) "停止录音并回放" else "开始录音",
-                    fontSize = 19.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
 
-        // Prominent Auto-Scaled Rolling Loudness Curve
+        // Prominent Auto-Scaled Rolling Loudness Curve (moves live immediately on open!)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -299,18 +302,23 @@ fun RecordScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("声音波动曲线", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-                Text("自动放大起伏 · 最近 3 分钟", fontSize = 11.sp, color = c.textMuted)
+                Text(
+                    text = if (isRecording) "录音中 · 最近 3 分钟" else "实时监测 · 最近 3 分钟",
+                    fontSize = 11.sp,
+                    color = c.textMuted
+                )
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             RollingLoudnessChart(
-                points = snapshot.rollingPoints,
-                events = snapshot.events,
+                points = liveRollingPoints,
+                events = if (isRecording || isPaused) snapshot.events else emptyList(),
                 thresholdDbfs = snapshot.thresholdDbfs,
-                calibrationOffset = calibrationOffset
+                calibrationOffset = calibrationOffset,
+                showThreshold = isRecording || isPaused
             )
         }
 
-        // Noise Events Card
+        // Noise Events Card (only logs after user taps "开始录音")
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -324,7 +332,12 @@ fun RecordScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("噪音事件", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text(
+                    text = if (snapshot.events.isNotEmpty()) "噪音事件（${snapshot.events.size} 次）" else "噪音事件",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textPrimary
+                )
                 if (snapshot.events.isNotEmpty()) {
                     Text(
                         text = "清空",
@@ -341,11 +354,16 @@ fun RecordScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             if (snapshot.events.isEmpty()) {
+                val hint = if (isRecording) {
+                    "超过 ${AudioMath.formatDbWithUnit(snapshot.thresholdDbfs, calibrationOffset)} 的动静会自动标在这里"
+                } else {
+                    "点击「开始录音」后自动记录噪音时间点"
+                }
                 Text(
-                    text = "超过 ${AudioMath.formatDbWithUnit(snapshot.thresholdDbfs, calibrationOffset)} 的动静会自动标在这里",
+                    text = hint,
                     fontSize = 12.sp,
                     color = c.textMuted,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    modifier = Modifier.padding(vertical = 4.dp)
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -360,7 +378,7 @@ fun RecordScreen(
             }
         }
 
-        // Collapsed Optional Controls ("更多调节" - keeps home effortless!)
+        // Collapsed Optional Controls ("更多调节")
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -405,7 +423,6 @@ fun RecordScreen(
                         .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Event threshold slider in positive dB
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -433,7 +450,6 @@ fun RecordScreen(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    // Optional headphone monitor (default OFF, up to 50x)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -484,13 +500,21 @@ fun RecordScreen(
                     )
 
                     Text(
-                        text = "提示：原始录音保持无损，停录后最高可放大 50× 回放与导出。",
+                        text = "提示：监测模式不写文件；原始录音无损保存，停录后最高可放大 50× 回放与导出。",
                         fontSize = 11.sp,
                         color = c.textMuted
                     )
                 }
             }
         }
+    }
+
+    if (showRefSheet) {
+        AmbientReferenceSheet(
+            currentPositiveDb = if (liveHasReading) livePositiveDb else null,
+            peakPositiveDb = peakPositiveDb,
+            onDismiss = { showRefSheet = false }
+        )
     }
 }
 
@@ -532,7 +556,7 @@ fun EventRow(
             )
         }
         Text(
-            text = "峰值 ${AudioMath.formatDbWithUnit(event.peakDbfs, calibrationOffset)}",
+            text = "峰值 ${AudioMath.formatDbOneDecimalWithUnit(event.peakDbfs, calibrationOffset)}",
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = c.textSecondary

@@ -47,6 +47,7 @@ fun RollingLoudnessChart(
     events: List<NoiseEvent>,
     thresholdDbfs: Float,
     calibrationOffset: Float,
+    showThreshold: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val c = AppTheme.colors
@@ -170,31 +171,33 @@ fun RollingLoudnessChart(
             }
         }
 
-        // Orange dashed threshold line
-        val thrY = dbToY(thresholdDbfs)
-        drawLine(
-            color = c.amber,
-            start = Offset(leftPad, thrY),
-            end = Offset(size.width - rightPad, thrY),
-            strokeWidth = 1.5.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-        )
-        val thrText = "门限 ${AudioMath.formatDbWithUnit(thresholdDbfs, calibrationOffset)}"
-        val thrTextW = thrLabelPaint.measureText(thrText)
-        val pillX = leftPad + 6.dp.toPx()
-        val pillBaselineY = (thrY - 6.dp.toPx()).coerceAtLeast(topPad + 11.dp.toPx())
-        drawRoundRect(
-            color = c.plotBg.copy(alpha = 0.92f),
-            topLeft = Offset(pillX - 4.dp.toPx(), pillBaselineY - 11.dp.toPx()),
-            size = Size(thrTextW + 8.dp.toPx(), 14.dp.toPx()),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-        )
-        drawContext.canvas.nativeCanvas.drawText(
-            thrText,
-            pillX,
-            pillBaselineY,
-            thrLabelPaint
-        )
+        // Orange dashed threshold line (shown only during active recording / paused session)
+        if (showThreshold) {
+            val thrY = dbToY(thresholdDbfs)
+            drawLine(
+                color = c.amber,
+                start = Offset(leftPad, thrY),
+                end = Offset(size.width - rightPad, thrY),
+                strokeWidth = 1.5.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+            )
+            val thrText = "门限 ${AudioMath.formatDbWithUnit(thresholdDbfs, calibrationOffset)}"
+            val thrTextW = thrLabelPaint.measureText(thrText)
+            val pillX = leftPad + 6.dp.toPx()
+            val pillBaselineY = (thrY - 6.dp.toPx()).coerceAtLeast(topPad + 11.dp.toPx())
+            drawRoundRect(
+                color = c.plotBg.copy(alpha = 0.92f),
+                topLeft = Offset(pillX - 4.dp.toPx(), pillBaselineY - 11.dp.toPx()),
+                size = Size(thrTextW + 8.dp.toPx(), 14.dp.toPx()),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            )
+            drawContext.canvas.nativeCanvas.drawText(
+                thrText,
+                pillX,
+                pillBaselineY,
+                thrLabelPaint
+            )
+        }
 
         // Orange triangle event markers above spikes
         val triSize = 5.dp.toPx()

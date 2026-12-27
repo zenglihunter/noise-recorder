@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -63,8 +64,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.noiserecorder.app.audio.AmbientMonitor
 import com.noiserecorder.app.export.AudioExporter
 import com.noiserecorder.app.model.RecordingMeta
+import com.noiserecorder.app.model.RecordingState
 import com.noiserecorder.app.service.RecordingService
 import com.noiserecorder.app.ui.components.HelpDiagnosticsSheet
 import com.noiserecorder.app.ui.components.PermissionRationaleDialog
@@ -112,10 +118,10 @@ private fun NoiseRecorderRoot(
     val c = AppTheme.colors
     val context = LocalContext.current
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Keep system status bar & nav bar colors matched dynamically with Light/Dark toggle
     SideEffect {
         val window = (view.context as? Activity)?.window
         if (window != null) {
@@ -142,6 +148,7 @@ private fun NoiseRecorderRoot(
     var availableBytes by remember { mutableStateOf(app.repository.getAvailableBytes()) }
     var totalUsedBytes by remember { mutableStateOf(app.repository.getTotalRecordingsBytes()) }
     var lastHandledCompletedId by remember { mutableStateOf<String?>(null) }
+    var isAppResumed by remember { mutableStateOf(true) }
 
     val requiredPermissions = remember {
         buildList {
@@ -152,12 +159,14 @@ private fun NoiseRecorderRoot(
         }.toTypedArray()
     }
 
-    fun hasRecordPermission(): Boolean {
+    fun checkMicGranted(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
     }
+
+    var hasMicPermission by remember { mutableStateOf(checkMicGranted()) }
 
     fun missingAnyRequiredPermission(): Boolean {
         return requiredPermissions.any { perm ->
@@ -165,18 +174,91 @@ private fun NoiseRecorderRoot(
         }
     }
 
+    // Foreground-only ambient sound monitor (no file writes, releases mic before recording/background)
+    val ambientMonitor = remember {
+        AmbientMonitor(
+            captureEngine = app.captureEngine,
+            onReading = { dbfs, points, diag ->
+                app.updateLiveSnapshot {
+                    if (it.state == RecordingState.IDLE) {
+                        it.copy(
+                            ambientMonitoring = true,
+                            ambientHasReading = true,
+                            ambientDbfs = dbfs,
+                            ambientRollingPoints = points,
+                            ambientMicBusy = false,
+                            diagnostics = diag ?: it.diagnostics
+                        )
+                    } else {
+                        it
+                    }
+                }
+            },
+            onMicBusyChanged = { busy ->
+                app.updateLiveSnapshot { it.copy(ambientMicBusy = busy) }
+            }
+        )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isAppResumed = true
+                    hasMicPermission = checkMicGranted()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    isAppResumed = false
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ambientMonitor.stop()
+        }
+    }
+
+    // Automatically run foreground ambient monitoring when on RECORD tab & idle
+    LaunchedEffect(isAppResumed, currentTab, snapshot.state, hasMicPermission, audioSourcePref) {
+        val shouldMonitor = isAppResumed &&
+            currentTab == AppTab.RECORD &&
+            snapshot.state == RecordingState.IDLE &&
+            hasMicPermission
+
+        if (shouldMonitor) {
+            // Restart cleanly if user switched audio source preference
+            withContext(Dispatchers.IO) {
+                ambientMonitor.stop()
+                ambientMonitor.start(audioSourcePref)
+            }
+        } else {
+            withContext(Dispatchers.IO) {
+                ambientMonitor.stop()
+            }
+            app.updateLiveSnapshot {
+                it.copy(ambientMonitoring = false, ambientMicBusy = false)
+            }
+        }
+    }
+
     var startAfterPermission by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true || hasRecordPermission()
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true || checkMicGranted()
+        hasMicPermission = micOk
         if (micOk && startAfterPermission) {
             startAfterPermission = false
-            RecordingService.startRecording(context)
+            scope.launch {
+                withContext(Dispatchers.IO) { ambientMonitor.stop() }
+                RecordingService.startRecording(context)
+            }
         } else if (!micOk) {
             startAfterPermission = false
             scope.launch {
-                snackbarHostState.showSnackbar("需要麦克风权限才能开始录音")
+                snackbarHostState.showSnackbar("需要麦克风权限才能监测或录音")
             }
         }
     }
@@ -276,9 +358,15 @@ private fun NoiseRecorderRoot(
                     RecordScreen(
                         snapshot = snapshot,
                         calibrationOffset = calibrationOffset,
+                        hasMicPermission = hasMicPermission,
+                        onRequestPermission = { permLauncher.launch(requiredPermissions) },
                         onStartRecording = {
-                            if (hasRecordPermission()) {
-                                RecordingService.startRecording(context)
+                            if (checkMicGranted()) {
+                                scope.launch {
+                                    // Guarantee AmbientMonitor releases AudioRecord BEFORE service opens it
+                                    withContext(Dispatchers.IO) { ambientMonitor.stop() }
+                                    RecordingService.startRecording(context)
+                                }
                             } else {
                                 startAfterPermission = true
                                 permLauncher.launch(requiredPermissions)
@@ -291,7 +379,11 @@ private fun NoiseRecorderRoot(
                             RecordingService.sendCommand(context, RecordingService.ACTION_RESUME)
                         },
                         onResetPeak = {
-                            RecordingService.sendCommand(context, RecordingService.ACTION_RESET_PEAK)
+                            if (snapshot.activeRecordingId != null) {
+                                RecordingService.sendCommand(context, RecordingService.ACTION_RESET_PEAK)
+                            } else {
+                                app.updateLiveSnapshot { it.copy(sessionPeakDbfs = com.noiserecorder.app.audio.AudioMath.MIN_DBFS) }
+                            }
                         },
                         onThresholdChange = { newThr ->
                             app.prefs.thresholdDbfs = newThr
@@ -500,7 +592,6 @@ private fun TopBar(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // One-tap Light/Dark theme switch
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -518,7 +609,6 @@ private fun TopBar(
                 )
             }
 
-            // Settings & diagnostics button
             Box(
                 modifier = Modifier
                     .size(36.dp)

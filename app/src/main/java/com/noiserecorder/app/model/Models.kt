@@ -114,5 +114,10 @@ data class LiveRecordingSnapshot(
     val interruptionMessage: String? = null,
     val storageWarningMessage: String? = null,
     val diagnostics: AudioDiagnostics = AudioDiagnostics(),
-    val lastCompletedRecordingId: String? = null
+    val lastCompletedRecordingId: String? = null,
+    val ambientMonitoring: Boolean = false,
+    val ambientDbfs: Float = -90f,
+    val ambientHasReading: Boolean = false,
+    val ambientRollingPoints: List<RollingPoint> = emptyList(),
+    val ambientMicBusy: Boolean = false
 )

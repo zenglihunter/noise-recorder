@@ -14,7 +14,7 @@ object AudioMath {
     const val MIN_DBFS = -90f
     const val MAX_DBFS = 0f
     const val POSITIVE_OFFSET_BASE = 95f
-    const val POSITIVE_MIN = 25f
+    const val POSITIVE_MIN = 10f
     const val POSITIVE_MAX = 120f
     const val MIN_CALIBRATION = -20f
     const val MAX_CALIBRATION = 20f
@@ -26,6 +26,38 @@ object AudioMath {
     const val MIN_THRESHOLD_DBFS = -65f
     const val MAX_THRESHOLD_DBFS = -3f
     const val DEFAULT_THRESHOLD_DBFS = -33f
+
+    data class AmbientLevel(
+        val tierDb: Int,
+        val minDb: Float,
+        val maxDb: Float,
+        val label: String,
+        val examples: String
+    ) {
+        val displayLine: String
+            get() = if (tierDb >= 100) "100 dB+：$label" else "$tierDb dB：$label"
+    }
+
+    val AMBIENT_LEVELS: List<AmbientLevel> = listOf(
+        AmbientLevel(10, 0f, 18f, "呼吸声", "极安静，几乎无背景音"),
+        AmbientLevel(20, 18f, 28f, "落叶轻响", "极安静的深夜室内"),
+        AmbientLevel(30, 28f, 38f, "轻声耳语", "安静卧室、轻微时钟走动"),
+        AmbientLevel(40, 38f, 48f, "安静室内", "图书馆、冰箱低鸣"),
+        AmbientLevel(50, 48f, 58f, "微风轻拂", "轻声交谈、轻微走动"),
+        AmbientLevel(60, 58f, 68f, "正常交谈", "一般室内说话、电视声"),
+        AmbientLevel(70, 68f, 78f, "明显脚步/拖椅", "较吵，楼上走动或吸尘器"),
+        AmbientLevel(80, 78f, 88f, "繁忙街道", "很吵，持续跑跳或车流声"),
+        AmbientLevel(90, 88f, 98f, "电钻施工", "刺耳噪音，装修敲击"),
+        AmbientLevel(100, 98f, 150f, "强烈轰鸣", "极吵，近距离电锯或鸣笛")
+    )
+
+    fun ambientLevelForPositiveDb(positiveDb: Float): AmbientLevel {
+        return AMBIENT_LEVELS.firstOrNull { positiveDb < it.maxDb } ?: AMBIENT_LEVELS.last()
+    }
+
+    fun ambientLevelForDbfs(dbfs: Float, calibrationOffset: Float = 0f): AmbientLevel {
+        return ambientLevelForPositiveDb(toPositiveDb(dbfs, calibrationOffset))
+    }
 
     data class DynamicDbWindow(
         val minDbfs: Float,
@@ -83,7 +115,7 @@ object AudioMath {
 
     /**
      * Converts internal dBFS to consumer-friendly positive estimated dB:
-     * clamp(dBFS + 95 + calibrationOffset, 25, 120).
+     * clamp(dBFS + 95 + calibrationOffset, 10, 120).
      */
     fun toPositiveDb(dbfs: Float, calibrationOffset: Float = 0f): Float {
         val clamped = dbfs.coerceIn(MIN_DBFS, MAX_DBFS)
@@ -95,8 +127,16 @@ object AudioMath {
         return toPositiveDb(dbfs, calibrationOffset).roundToInt().toString()
     }
 
+    fun formatDbOneDecimal(dbfs: Float, calibrationOffset: Float = 0f): String {
+        return String.format(Locale.US, "%.1f", toPositiveDb(dbfs, calibrationOffset))
+    }
+
     fun formatDbWithUnit(dbfs: Float, calibrationOffset: Float = 0f): String {
         return "${formatDbNumber(dbfs, calibrationOffset)} dB"
+    }
+
+    fun formatDbOneDecimalWithUnit(dbfs: Float, calibrationOffset: Float = 0f): String {
+        return "${formatDbOneDecimal(dbfs, calibrationOffset)} dB"
     }
 
     /**
