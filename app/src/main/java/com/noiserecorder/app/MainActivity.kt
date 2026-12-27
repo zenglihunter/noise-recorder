@@ -147,6 +147,8 @@ private fun NoiseRecorderRoot(
     var currentTab by remember { mutableStateOf(AppTab.RECORD) }
     var audioSourcePref by remember { mutableStateOf(app.prefs.audioSourcePreference) }
     var calibrationOffset by remember { mutableStateOf(app.prefs.calibrationOffsetDb) }
+    var curveWindowSeconds by remember { mutableStateOf(app.prefs.curveWindowSeconds) }
+    var noiseReductionEnabled by remember { mutableStateOf(app.prefs.noiseReductionEnabled) }
     var recordings by remember { mutableStateOf<List<RecordingMeta>>(emptyList()) }
     var exportedVideos by remember { mutableStateOf<List<ExportedVideoMeta>>(emptyList()) }
     var selectedRecording by remember { mutableStateOf<RecordingMeta?>(null) }
@@ -187,16 +189,20 @@ private fun NoiseRecorderRoot(
     val ambientMonitor = remember {
         AmbientMonitor(
             captureEngine = app.captureEngine,
-            onReading = { dbfs, points, diag ->
+            onReading = { reading ->
                 app.updateLiveSnapshot {
                     if (it.state == RecordingState.IDLE) {
                         it.copy(
                             ambientMonitoring = true,
                             ambientHasReading = true,
-                            ambientDbfs = dbfs,
-                            ambientRollingPoints = points,
+                            ambientStartEpochMs = reading.startEpochMs,
+                            ambientNowEpochMs = reading.nowEpochMs,
+                            ambientDbfs = reading.dbfs,
+                            ambientAvgDbfs = reading.avgDbfs,
+                            ambientMaxDbfs = reading.maxDbfs,
+                            ambientRollingPoints = reading.rollingPoints,
                             ambientMicBusy = false,
-                            diagnostics = diag ?: it.diagnostics
+                            diagnostics = reading.diagnostics ?: it.diagnostics
                         )
                     } else {
                         it
@@ -383,7 +389,12 @@ private fun NoiseRecorderRoot(
                     RecordScreen(
                         snapshot = snapshot,
                         calibrationOffset = calibrationOffset,
+                        curveWindowSeconds = curveWindowSeconds,
                         hasMicPermission = hasMicPermission,
+                        onCurveWindowChange = { sec ->
+                            curveWindowSeconds = sec
+                            app.prefs.curveWindowSeconds = sec
+                        },
                         onRequestPermission = { permLauncher.launch(requiredPermissions) },
                         onStartRecording = {
                             if (checkMicGranted()) {
@@ -407,7 +418,25 @@ private fun NoiseRecorderRoot(
                             if (snapshot.activeRecordingId != null) {
                                 RecordingService.sendCommand(context, RecordingService.ACTION_RESET_PEAK)
                             } else {
-                                app.updateLiveSnapshot { it.copy(sessionPeakDbfs = com.noiserecorder.app.audio.AudioMath.MIN_DBFS) }
+                                app.updateLiveSnapshot {
+                                    it.copy(
+                                        sessionPeakDbfs = com.noiserecorder.app.audio.AudioMath.MIN_DBFS,
+                                        recordingAvgDbfs = com.noiserecorder.app.audio.AudioMath.MIN_DBFS
+                                    )
+                                }
+                            }
+                        },
+                        onResetAmbientSession = {
+                            val now = System.currentTimeMillis()
+                            ambientMonitor.resetSession()
+                            app.updateLiveSnapshot {
+                                it.copy(
+                                    ambientStartEpochMs = now,
+                                    ambientNowEpochMs = now,
+                                    ambientAvgDbfs = com.noiserecorder.app.audio.AudioMath.MIN_DBFS,
+                                    ambientMaxDbfs = com.noiserecorder.app.audio.AudioMath.MIN_DBFS,
+                                    ambientRollingPoints = emptyList()
+                                )
                             }
                         },
                         onThresholdChange = { newThr ->
@@ -581,7 +610,12 @@ private fun NoiseRecorderRoot(
                             calibrationOffset = calibrationOffset,
                             darkTheme = darkTheme,
                             initialGain = app.prefs.playbackGain,
+                            initialNoiseReduction = noiseReductionEnabled,
                             onGainPersisted = { app.prefs.playbackGain = it },
+                            onNoiseReductionPersisted = { enabled ->
+                                noiseReductionEnabled = enabled
+                                app.prefs.noiseReductionEnabled = enabled
+                            },
                             onVideoCreated = { app.notifyVideoLibraryChanged() },
                             onOpenVideo = { vidId ->
                                 scope.launch {
@@ -737,7 +771,7 @@ private fun TopBar(
             }
             Text(
                 text = when (currentTab) {
-                    AppTab.RECORD -> "噪音取证"
+                    AppTab.RECORD -> "噪音录制"
                     AppTab.LIBRARY -> "录音库"
                     AppTab.VIDEOS -> "视频库"
                     AppTab.PLAYBACK -> detailTitle ?: "回放与编辑"

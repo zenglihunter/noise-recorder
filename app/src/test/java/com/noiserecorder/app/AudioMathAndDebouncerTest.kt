@@ -108,4 +108,59 @@ class AudioMathAndDebouncerTest {
         assertTrue(debouncer.onSamplePeak(4000, 103_200, -25f, -33f))
         assertEquals(2, debouncer.snapshot().size)
     }
+
+    @Test
+    fun noiseFloorReducerAttenuatesHissAndQuietFloorWhilePreservingFootsteps() {
+        val sr = 48000
+        val nr = AudioMath.NoiseFloorReducer(sr)
+
+        // 1. High-frequency hiss (8 kHz) should be strongly attenuated compared to 120 Hz footstep
+        val hiss = ShortArray(4800) { i ->
+            (3200.0 * sin(2.0 * PI * 8000.0 * i / sr)).toInt().toShort()
+        }
+        nr.processBufferInPlace(hiss, hiss.size, gain = 1f)
+        val hissPeakAfter = AudioMath.computePeakAmplitude(hiss.sliceArray(2400 until hiss.size), 2400)
+        assertTrue("Expected 8kHz hiss strongly attenuated (< 400), got $hissPeakAfter", hissPeakAfter < 400)
+
+        // 2. Steady low floor followed by a 120 Hz footstep burst
+        nr.reset()
+        val floorLen = 19200 // 400 ms steady background hum (150 Hz low level ~ 250)
+        val burstLen = 12000 // 250 ms louder footstep (120 Hz ~ 2600)
+        val combined = ShortArray(floorLen + burstLen) { i ->
+            val amp = if (i < floorLen) 250.0 else 2600.0
+            val freq = if (i < floorLen) 150.0 else 120.0
+            (amp * sin(2.0 * PI * freq * i / sr)).toInt().toShort()
+        }
+        nr.processBufferInPlace(combined, combined.size, gain = 4f)
+
+        val floorOutPeak = AudioMath.computePeakAmplitude(
+            combined.sliceArray(14400 until floorLen),
+            floorLen - 14400
+        )
+        val burstOutPeak = AudioMath.computePeakAmplitude(
+            combined.sliceArray(floorLen + 4800 until combined.size),
+            burstLen - 4800
+        )
+        val floorRatio = floorOutPeak.toFloat() / (250f * 4f)
+        val burstRatio = burstOutPeak.toFloat() / (2600f * 4f)
+
+        assertTrue("Expected steady floor attenuated (< 0.35x nominal gain), got $floorRatio ($floorOutPeak)", floorRatio < 0.35f)
+        assertTrue("Expected footstep burst preserved (> 0.80x nominal gain), got $burstRatio ($burstOutPeak)", burstRatio > 0.80f)
+        assertTrue("Expected clear SNR boost burst >> floor", burstOutPeak > floorOutPeak * 20)
+    }
+
+    @Test
+    fun noiseFloorReducerHandlesSilenceAndExtremeGainSafely() {
+        val nr = AudioMath.NoiseFloorReducer(48000)
+        val silence = ShortArray(2048) { 0 }
+        nr.processBufferInPlace(silence, silence.size, gain = 50f)
+        assertEquals(0, AudioMath.computePeakAmplitude(silence, silence.size))
+
+        val loud = ShortArray(2048) { i ->
+            (18000.0 * sin(2.0 * PI * 180.0 * i / 48000.0)).toInt().toShort()
+        }
+        nr.processBufferInPlace(loud, loud.size, gain = 50f)
+        val outPeak = AudioMath.computePeakAmplitude(loud, loud.size)
+        assertTrue("Expected soft-limited < 32767, got $outPeak", outPeak in 1000..32760)
+    }
 }

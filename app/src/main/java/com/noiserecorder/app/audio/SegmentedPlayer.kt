@@ -17,6 +17,7 @@ data class PlayerUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val gain: Float = 1f,
+    val noiseReductionEnabled: Boolean = false,
     val loopRangeStartMs: Long? = null,
     val loopRangeEndMs: Long? = null,
     val loopEnabled: Boolean = false,
@@ -26,23 +27,26 @@ data class PlayerUiState(
 
 /**
  * Streams segmented lossless WAV recordings directly through AudioTrack with real-time
- * 1x-20x soft-limited amplification and optional selection loop preview.
+ * 1x-50x soft-limited amplification, optional noise-floor reduction, and selection loop preview.
  * Never loads the entire recording into RAM, so 8-hour recordings play instantaneously.
  */
 class SegmentedPlayer(
     private val recordingDir: File,
     private val meta: RecordingMeta,
-    initialGain: Float = 1f
+    initialGain: Float = 1f,
+    initialNoiseReduction: Boolean = false
 ) {
     private val _state = MutableStateFlow(
         PlayerUiState(
             durationMs = meta.durationMs,
-            gain = initialGain.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN)
+            gain = initialGain.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN),
+            noiseReductionEnabled = initialNoiseReduction
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     @Volatile private var gain: Float = initialGain.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN)
+    @Volatile private var noiseReductionEnabled: Boolean = initialNoiseReduction
     @Volatile private var pendingSeekMs: Long = -1L
     @Volatile private var loopStartMs: Long? = null
     @Volatile private var loopEndMs: Long? = null
@@ -56,6 +60,11 @@ class SegmentedPlayer(
         val safe = newGain.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN)
         gain = safe
         _state.value = _state.value.copy(gain = safe)
+    }
+
+    fun setNoiseReduction(enabled: Boolean) {
+        noiseReductionEnabled = enabled
+        _state.value = _state.value.copy(noiseReductionEnabled = enabled)
     }
 
     fun setLoopSelection(startMs: Long?, endMs: Long?, loop: Boolean) {
@@ -159,6 +168,8 @@ class SegmentedPlayer(
         val chunkSize = 1024 // ~21ms latency for responsive gain slider
         val samples = ShortArray(chunkSize)
         val dcBlocker = AudioMath.DcBlocker(sampleRate)
+        val noiseReducer = AudioMath.NoiseFloorReducer(sampleRate)
+        var lastNrEnabled = noiseReductionEnabled
         var reader: SegmentedPcmReader? = null
 
         try {
@@ -179,6 +190,7 @@ class SegmentedPlayer(
                     pendingSeekMs = -1L
                     reader.seekToMs(seekReq)
                     dcBlocker.reset()
+                    noiseReducer.reset()
                     track.pause()
                     track.flush()
                     track.play()
@@ -190,6 +202,7 @@ class SegmentedPlayer(
                 if (loopEnabled && lStart != null && lEnd != null && lEnd > lStart && posMs >= lEnd) {
                     reader.seekToMs(lStart)
                     dcBlocker.reset()
+                    noiseReducer.reset()
                     continue
                 }
 
@@ -204,6 +217,7 @@ class SegmentedPlayer(
                     if (loopEnabled && lStart != null && lEnd != null && lEnd > lStart) {
                         reader.seekToMs(lStart)
                         dcBlocker.reset()
+                        noiseReducer.reset()
                         continue
                     }
                     // Reached end of recording
@@ -211,11 +225,19 @@ class SegmentedPlayer(
                     break
                 }
 
+                val nrOn = noiseReductionEnabled
+                if (nrOn != lastNrEnabled) {
+                    dcBlocker.reset()
+                    noiseReducer.reset()
+                    lastNrEnabled = nrOn
+                }
+
                 AudioMath.applyGainAndLimitInPlace(
                     samples,
                     readCount,
                     gain,
-                    dcBlocker = if (gain > 1.001f) dcBlocker else null
+                    dcBlocker = if (!nrOn && gain > 1.001f) dcBlocker else null,
+                    noiseReducer = if (nrOn) noiseReducer else null
                 )
                 track.write(samples, 0, readCount)
 

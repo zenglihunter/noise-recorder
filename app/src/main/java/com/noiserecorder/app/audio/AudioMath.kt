@@ -4,10 +4,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 object AudioMath {
@@ -87,6 +89,119 @@ object AudioMath {
         fun reset() {
             prevX = 0.0
             prevY = 0.0
+        }
+    }
+
+    /**
+     * Two-stage pure-Kotlin noise-floor reducer for playback & export ONLY.
+     * Raw saved WAV files are NEVER modified.
+     * - Stage 1: ~45 Hz 1st-order HPF + 2-pole ~2200 Hz LPF to remove rumble, AC hum drift, and high-frequency hiss
+     *   while preserving 50-1800 Hz upstairs footsteps, knocks, and chair drags.
+     * - Stage 2: Adaptive noise-floor soft expander/gate (~-16 dB steady floor attenuation, ~8 ms attack / ~160 ms release)
+     *   that suppresses constant background hum without pumping or clipping noise transients.
+     */
+    class NoiseFloorReducer(sampleRate: Int = 48000) {
+        private val sr = sampleRate.coerceIn(8000, 96000)
+        private val hpR: Double = (1.0 - (2.0 * Math.PI * 45.0) / sr).coerceIn(0.96, 0.997)
+        private val lpAlpha: Double = run {
+            val dt = 1.0 / sr
+            val rc = 1.0 / (2.0 * Math.PI * 2200.0)
+            (dt / (rc + dt)).coerceIn(0.05, 0.95)
+        }
+        private val attackCoeff: Float = (1.0 - exp(-1.0 / (sr * 0.008))).toFloat()
+        private val releaseCoeff: Float = (1.0 - exp(-1.0 / (sr * 0.160))).toFloat()
+        private val subFrameSize: Int = (sr / 200).coerceIn(64, 256) // ~5 ms
+
+        private var hpPrevX = 0.0
+        private var hpPrevY = 0.0
+        private var lp1 = 0.0
+        private var lp2 = 0.0
+        private var noiseFloorRms = 0.003f
+        private var floorInitialized = false
+        private var envGain = FLOOR_GAIN
+        private var scratch = FloatArray(subFrameSize)
+
+        fun reset() {
+            hpPrevX = 0.0
+            hpPrevY = 0.0
+            lp1 = 0.0
+            lp2 = 0.0
+            noiseFloorRms = 0.003f
+            floorInitialized = false
+            envGain = FLOOR_GAIN
+        }
+
+        fun processBufferInPlace(samples: ShortArray, count: Int, gain: Float) {
+            val safeGain = gain.coerceIn(MIN_GAIN, MAX_GAIN)
+            if (count <= 0) return
+            if (scratch.size < subFrameSize) {
+                scratch = FloatArray(subFrameSize)
+            }
+
+            var offset = 0
+            while (offset < count) {
+                val frameLen = minOf(subFrameSize, count - offset)
+                var sumSq = 0.0
+                for (i in 0 until frameLen) {
+                    val x = (samples[offset + i] / 32768f).toDouble()
+                    // 45 Hz high-pass (blocks DC & sub-audible rumble)
+                    val hpY = x - hpPrevX + hpR * hpPrevY
+                    hpPrevX = x
+                    hpPrevY = hpY
+                    // Cascaded 2-pole ~2200 Hz low-pass (cuts preamp hiss)
+                    lp1 += lpAlpha * (hpY - lp1)
+                    lp2 += lpAlpha * (lp1 - lp2)
+                    val f = lp2.toFloat()
+                    scratch[i] = f
+                    sumSq += f * f
+                }
+
+                val rms = sqrt(sumSq / frameLen.toDouble()).toFloat()
+                if (!floorInitialized) {
+                    if (rms > 0.00005f) {
+                        noiseFloorRms = rms.coerceIn(0.0002f, 0.08f)
+                        floorInitialized = true
+                    }
+                } else {
+                    noiseFloorRms = when {
+                        rms < noiseFloorRms -> noiseFloorRms * 0.88f + rms * 0.12f
+                        rms <= noiseFloorRms * 2.4f -> noiseFloorRms * 0.996f + rms * 0.004f
+                        else -> noiseFloorRms * 0.9998f + rms * 0.0002f
+                    }.coerceIn(0.00015f, 0.12f)
+                }
+
+                val targetGain = if (!floorInitialized) {
+                    FLOOR_GAIN
+                } else {
+                    val ratio = rms / max(noiseFloorRms, 0.00015f)
+                    when {
+                        ratio >= OPEN_FULL_RATIO -> 1.0f
+                        ratio <= OPEN_START_RATIO -> FLOOR_GAIN
+                        else -> {
+                            val t = (ratio - OPEN_START_RATIO) / (OPEN_FULL_RATIO - OPEN_START_RATIO)
+                            val smooth = t * t * (3f - 2f * t)
+                            FLOOR_GAIN + (1f - FLOOR_GAIN) * smooth
+                        }
+                    }
+                }
+
+                for (i in 0 until frameLen) {
+                    val coeff = if (targetGain > envGain) attackCoeff else releaseCoeff
+                    envGain += coeff * (targetGain - envGain)
+                    val cleaned = scratch[i] * envGain
+                    val limited = if (safeGain <= 1.001f) cleaned else softLimit(cleaned * safeGain)
+                    samples[offset + i] = (limited * 32767f).roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+                offset += frameLen
+            }
+        }
+
+        companion object {
+            const val FLOOR_GAIN = 0.16f       // ~ -16 dB steady noise-floor reduction
+            private const val OPEN_START_RATIO = 1.25f
+            private const val OPEN_FULL_RATIO = 2.25f
         }
     }
 
@@ -219,9 +334,14 @@ object AudioMath {
         samples: ShortArray,
         count: Int,
         gain: Float,
-        dcBlocker: DcBlocker? = null
+        dcBlocker: DcBlocker? = null,
+        noiseReducer: NoiseFloorReducer? = null
     ) {
         val safeGain = gain.coerceIn(MIN_GAIN, MAX_GAIN)
+        if (noiseReducer != null) {
+            noiseReducer.processBufferInPlace(samples, count, safeGain)
+            return
+        }
         if (safeGain <= 1.001f && dcBlocker == null) return
         for (i in 0 until count) {
             val raw = samples[i] / 32768f

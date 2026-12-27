@@ -58,7 +58,7 @@ class RecordingService : Service() {
         private const val NOTIF_ID = 1001
         private const val MIN_START_FREE_BYTES = 80L * 1024L * 1024L
         private const val LOW_STORAGE_STOP_BYTES = 40L * 1024L * 1024L
-        private const val ROLLING_WINDOW_MS = 60_000L // ~1 minute
+        private const val ROLLING_WINDOW_MS = 130_000L // Retain >= 2 minutes for instant window switching
         private const val ROLLING_BUCKET_MS = 150L
         private const val STORAGE_CHECK_INTERVAL_MS = 5000L
         private const val META_SAVE_INTERVAL_MS = 4000L
@@ -101,6 +101,9 @@ class RecordingService : Service() {
     @Volatile private var monitorEnabled: Boolean = false
     @Volatile private var monitorGain: Float = 1f
     @Volatile private var sessionPeakDbfs: Float = AudioMath.MIN_DBFS
+    @Volatile private var sessionAvgDbfs: Float = AudioMath.MIN_DBFS
+    private var sessionSumDbfs: Double = 0.0
+    private var sessionSampleCount: Long = 0L
 
     private var workerThread: Thread? = null
     private var activeRecordingId: String? = null
@@ -221,7 +224,17 @@ class RecordingService : Service() {
             }
             ACTION_RESET_PEAK -> {
                 sessionPeakDbfs = AudioMath.MIN_DBFS
-                app.updateLiveSnapshot { it.copy(sessionPeakDbfs = AudioMath.MIN_DBFS) }
+                synchronized(rollingLock) {
+                    sessionSumDbfs = 0.0
+                    sessionSampleCount = 0L
+                    sessionAvgDbfs = AudioMath.MIN_DBFS
+                }
+                app.updateLiveSnapshot {
+                    it.copy(
+                        sessionPeakDbfs = AudioMath.MIN_DBFS,
+                        recordingAvgDbfs = AudioMath.MIN_DBFS
+                    )
+                }
             }
             ACTION_CLEAR_EVENTS -> {
                 debouncer.clear()
@@ -253,7 +266,12 @@ class RecordingService : Service() {
         isLoopRunning.set(true)
         sessionPeakDbfs = AudioMath.MIN_DBFS
         debouncer.clear()
-        synchronized(rollingLock) { rollingPoints.clear() }
+        synchronized(rollingLock) {
+            rollingPoints.clear()
+            sessionSumDbfs = 0.0
+            sessionSampleCount = 0L
+            sessionAvgDbfs = AudioMath.MIN_DBFS
+        }
 
         recordingStartEpochMs = System.currentTimeMillis()
         val id = "rec_${AudioMath.formatFileTimestamp(recordingStartEpochMs)}_${UUID.randomUUID().toString().take(4)}"
@@ -292,6 +310,7 @@ class RecordingService : Service() {
                 elapsedMs = 0L,
                 currentDbfs = AudioMath.MIN_DBFS,
                 sessionPeakDbfs = AudioMath.MIN_DBFS,
+                recordingAvgDbfs = AudioMath.MIN_DBFS,
                 hasLiveReading = false,
                 events = emptyList(),
                 rollingPoints = emptyList(),
@@ -443,6 +462,13 @@ class RecordingService : Service() {
                 if (currentDbfs > sessionPeakDbfs) {
                     sessionPeakDbfs = currentDbfs
                 }
+                if (currentDbfs > AudioMath.MIN_DBFS + 0.5f) {
+                    synchronized(rollingLock) {
+                        sessionSumDbfs += currentDbfs.toDouble()
+                        sessionSampleCount++
+                        sessionAvgDbfs = (sessionSumDbfs / sessionSampleCount.toDouble()).toFloat()
+                    }
+                }
                 if (currentDbfs > bucketPeakDbfs) {
                     bucketPeakDbfs = currentDbfs
                 }
@@ -455,7 +481,7 @@ class RecordingService : Service() {
                     thresholdDbfs = thresholdDbfs
                 )
 
-                // Rolling 1-minute loudness history bucket (peak-preserving so footsteps stay spiky!)
+                // Rolling 2-minute loudness history bucket (peak-preserving so footsteps stay spiky!)
                 if (chunkEpochMs - bucketStartWallMs >= ROLLING_BUCKET_MS) {
                     synchronized(rollingLock) {
                         rollingPoints.addLast(RollingPoint(chunkEpochMs, bucketPeakDbfs))
@@ -496,6 +522,7 @@ class RecordingService : Service() {
                     val eventsSnapshot = debouncer.snapshot()
                     val elapsedMs = writer.getDurationMs()
                     val curPeak = sessionPeakDbfs
+                    val curAvg = sessionAvgDbfs
                     val curDb = currentDbfs
                     app.updateLiveSnapshot {
                         it.copy(
@@ -504,6 +531,7 @@ class RecordingService : Service() {
                             elapsedMs = elapsedMs,
                             currentDbfs = curDb,
                             sessionPeakDbfs = curPeak,
+                            recordingAvgDbfs = curAvg,
                             hasLiveReading = true,
                             events = eventsSnapshot,
                             rollingPoints = rollingSnapshot,

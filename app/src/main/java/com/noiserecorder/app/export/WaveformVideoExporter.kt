@@ -62,6 +62,7 @@ object WaveformVideoExporter {
         endMs: Long,
         calibrationOffset: Float,
         darkTheme: Boolean,
+        noiseReduction: Boolean = false,
         isCancelled: () -> Boolean,
         onProgress: (Float, String) -> Unit
     ): ExportResult {
@@ -126,6 +127,7 @@ object WaveformVideoExporter {
         val recordingDir = repository.getRecordingDir(meta.id)
         val reader = SegmentedPcmReader(recordingDir, meta)
         val dcBlocker = AudioMath.DcBlocker(sampleRate)
+        val noiseReducer = if (noiseReduction) AudioMath.NoiseFloorReducer(sampleRate) else null
 
         var muxerStarted = false
         var muxerStopped = false
@@ -294,12 +296,13 @@ object WaveformVideoExporter {
                         break
                     }
 
-                    // Transparent 28Hz DC-blocker + high-headroom soft limiter for crystal-clear audio
+                    // Optional noise-floor reduction + DC-blocker + high-headroom soft limiter
                     AudioMath.applyGainAndLimitInPlace(
                         pcmChunk,
                         read,
                         gain,
-                        dcBlocker = if (gain > 1.001f) dcBlocker else null
+                        dcBlocker = if (noiseReducer == null && gain > 1.001f) dcBlocker else null,
+                        noiseReducer = noiseReducer
                     )
                     for (i in 0 until read) {
                         val v = pcmChunk[i].toInt()

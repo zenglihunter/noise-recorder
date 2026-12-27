@@ -39,22 +39,31 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Dynamic auto-scaled rolling ~1-minute loudness history curve for the Recording screen.
- * Auto-adapts vertical axis to ambient noise floor -> peak so even quiet upstairs footsteps
- * form tall, unmistakable spikes. Displays positive estimated dB only.
+ * Fixed-axis rolling loudness history chart matching the approved curve demo:
+ * - Fixed Y-axis 0–100 dB (ticks: 0, 20, 40, 60, 80, 100) so past curve heights NEVER shift or rescale
+ * - Selectable window (30s / 60s / 120s), default 30s
+ * - While elapsed <= window: plots [0, window] so data fills left (0s) -> right
+ * - Once elapsed > window: smoothly scrolls left with advancing X-axis ticks
+ * - Subtle horizontal & vertical gridlines, vertical gradient fill, and live head dot (coral >= 65 dB)
  */
 @Composable
 fun RollingLoudnessChart(
     points: List<RollingPoint>,
     events: List<NoiseEvent>,
+    windowSeconds: Int,
+    sessionStartEpochMs: Long,
+    currentEpochMs: Long,
     thresholdDbfs: Float,
     calibrationOffset: Float,
     showThreshold: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val c = AppTheme.colors
-    val windowMs = 60_000L
     val density = LocalDensity.current
+    val safeWindowSec = when (windowSeconds) {
+        30, 60, 120 -> windowSeconds.toFloat()
+        else -> 30f
+    }
 
     val labelColorArgb = c.textMuted.toArgb()
     val thrLabelColorArgb = c.orange.toArgb()
@@ -62,7 +71,8 @@ fun RollingLoudnessChart(
     val labelPaint = remember(density, labelColorArgb) {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = labelColorArgb
-            textSize = with(density) { 10.dp.toPx() }
+            textSize = with(density) { 10.5.dp.toPx() }
+            typeface = android.graphics.Typeface.MONOSPACE
         }
     }
     val thrLabelPaint = remember(density, thrLabelColorArgb) {
@@ -73,114 +83,120 @@ fun RollingLoudnessChart(
         }
     }
 
-    val dynamicWindow = remember(points, thresholdDbfs) {
-        AudioMath.computeDynamicRollingWindow(
-            dbfsValues = points.map { it.peakDbfs },
-            thresholdDbfs = thresholdDbfs
-        )
-    }
-
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(176.dp)
+            .height(190.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (c.isDark) c.plotBg else c.card)
     ) {
         val leftPad = 32.dp.toPx()
-        val rightPad = 10.dp.toPx()
-        val topPad = 14.dp.toPx()
+        val rightPad = 12.dp.toPx()
+        val topPad = 12.dp.toPx()
         val bottomPad = 24.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+        val baseY = topPad + plotH
 
-        val minDb = dynamicWindow.minDbfs
-        val maxDb = dynamicWindow.maxDbfs
-        val span = (maxDb - minDb).coerceAtLeast(1f)
+        val minPosDb = 0f
+        val maxPosDb = 100f
+        val dbSpan = maxPosDb - minPosDb
 
-        fun dbToY(dbfs: Float): Float {
-            val norm = ((dbfs.coerceIn(minDb, maxDb) - minDb) / span).coerceIn(0f, 1f)
+        fun posDbToY(posDb: Float): Float {
+            val norm = ((posDb.coerceIn(minPosDb, maxPosDb) - minPosDb) / dbSpan).coerceIn(0f, 1f)
             return topPad + plotH * (1f - norm)
         }
 
-        // Dynamic Y-axis ticks (subtle dashed horizontal gridlines)
-        val dashGrid = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-        val tickFractions = listOf(0.85f, 0.5f, 0.15f)
-        tickFractions.forEach { frac ->
-            val tickDbfs = minDb + span * frac
-            val y = dbToY(tickDbfs)
+        // Fixed X-axis window in seconds since current session start
+        val elapsedSec = if (sessionStartEpochMs > 0L) {
+            val effectiveNow = max(currentEpochMs, points.lastOrNull()?.timestampMs ?: sessionStartEpochMs)
+            ((effectiveNow - sessionStartEpochMs) / 1000f).coerceAtLeast(0f)
+        } else {
+            0f
+        }
+        val tStart = if (elapsedSec <= safeWindowSec) 0f else elapsedSec - safeWindowSec
+        val tEnd = tStart + safeWindowSec
+
+        fun secToX(tSec: Float): Float {
+            return leftPad + ((tSec - tStart) / safeWindowSec).coerceIn(0f, 1f) * plotW
+        }
+
+        // Fixed Y-axis gridlines & labels: 0, 20, 40, 60, 80, 100
+        val yTicks = intArrayOf(0, 20, 40, 60, 80, 100)
+        val gridStroke = 1.dp.toPx()
+        yTicks.forEach { yVal ->
+            val y = posDbToY(yVal.toFloat())
             drawLine(
                 color = c.gridLine,
                 start = Offset(leftPad, y),
-                end = Offset(size.width - rightPad, y),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = dashGrid
+                end = Offset(leftPad + plotW, y),
+                strokeWidth = gridStroke
             )
-            val txt = AudioMath.formatDbNumber(tickDbfs, calibrationOffset)
-            drawContext.canvas.nativeCanvas.drawText(txt, 4.dp.toPx(), y + 3.5.dp.toPx(), labelPaint)
+            val txt = yVal.toString()
+            val tw = labelPaint.measureText(txt)
+            drawContext.canvas.nativeCanvas.drawText(
+                txt,
+                (leftPad - 6.dp.toPx() - tw).coerceAtLeast(0f),
+                y + 3.5.dp.toPx(),
+                labelPaint
+            )
         }
 
-        // Clean X-axis time labels: -60s, -40s, -20s, 0s
-        val xTickLabels = listOf(0f to "-60s", 0.333f to "-40s", 0.667f to "-20s", 1f to "0s")
+        // Vertical gridlines & advancing X-axis time ticks (3 evenly spaced intervals)
+        val tickCount = 3
         val xLabelY = size.height - 6.dp.toPx()
-        xTickLabels.forEach { (frac, txt) ->
-            val w = labelPaint.measureText(txt)
-            val rawX = leftPad + plotW * frac - w / 2f
-            val clampedX = rawX.coerceIn(leftPad, size.width - rightPad - w)
-            drawContext.canvas.nativeCanvas.drawText(txt, clampedX, xLabelY, labelPaint)
+        for (i in 0..tickCount) {
+            val tv = tStart + (safeWindowSec * i) / tickCount
+            val px = leftPad + (plotW * i) / tickCount
+            drawLine(
+                color = c.gridLine,
+                start = Offset(px, topPad),
+                end = Offset(px, baseY),
+                strokeWidth = gridStroke
+            )
+            val label = "${tv.roundToInt()}s"
+            val tw = labelPaint.measureText(label)
+            val tx = when (i) {
+                0 -> px
+                tickCount -> px - tw
+                else -> (px - tw / 2f).coerceIn(leftPad, leftPad + plotW - tw)
+            }
+            drawContext.canvas.nativeCanvas.drawText(label, tx, xLabelY, labelPaint)
         }
 
-        val endTimeMs = points.lastOrNull()?.timestampMs ?: System.currentTimeMillis()
-        val startTimeMs = endTimeMs - windowMs
-
-        // Peak-preserving smooth cubic Bézier curve + soft vertical gradient fill
-        if (points.size >= 2) {
-            val cols = 90
-            val colMax = FloatArray(cols) { Float.NaN }
-
-            points.forEach { pt ->
-                val rel = (pt.timestampMs - startTimeMs).toFloat() / windowMs.toFloat()
-                if (rel in 0f..1f) {
-                    val col = (rel * (cols - 1)).roundToInt().coerceIn(0, cols - 1)
-                    if (colMax[col].isNaN() || pt.peakDbfs > colMax[col]) {
-                        colMax[col] = pt.peakDbfs
-                    }
+        // Filter visible points in [tStart, tEnd] without distorting past coordinates
+        if (sessionStartEpochMs > 0L && points.isNotEmpty()) {
+            val visPts = ArrayList<Pair<Offset, Float>>(points.size)
+            for (pt in points) {
+                val tSec = (pt.timestampMs - sessionStartEpochMs) / 1000f
+                if (tSec in tStart..tEnd) {
+                    val posDb = AudioMath.toPositiveDb(pt.peakDbfs, calibrationOffset)
+                    visPts.add(Offset(secToX(tSec), posDbToY(posDb)) to posDb)
                 }
             }
 
-            val curvePts = ArrayList<Offset>(cols)
-            for (col in 0 until cols) {
-                if (colMax[col].isNaN()) continue
-                val x = leftPad + (col.toFloat() / (cols - 1)) * plotW
-                val y = dbToY(colMax[col])
-                curvePts.add(Offset(x, y))
-            }
-
-            if (curvePts.isNotEmpty()) {
+            if (visPts.size >= 2) {
                 val linePath = Path()
                 val fillPath = Path()
-                val baseY = topPad + plotH
+                val first = visPts[0].first
+                linePath.moveTo(first.x, first.y)
+                fillPath.moveTo(first.x, baseY)
+                fillPath.lineTo(first.x, first.y)
 
-                linePath.moveTo(curvePts[0].x, curvePts[0].y)
-                fillPath.moveTo(curvePts[0].x, baseY)
-                fillPath.lineTo(curvePts[0].x, curvePts[0].y)
-
-                for (i in 1 until curvePts.size) {
-                    val prev = curvePts[i - 1]
-                    val curr = curvePts[i]
-                    val midX = (prev.x + curr.x) / 2f
-                    linePath.cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
-                    fillPath.cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                for (i in 1 until visPts.size) {
+                    val p = visPts[i].first
+                    linePath.lineTo(p.x, p.y)
+                    fillPath.lineTo(p.x, p.y)
                 }
-
-                fillPath.lineTo(curvePts.last().x, baseY)
+                val last = visPts.last().first
+                fillPath.lineTo(last.x, baseY)
                 fillPath.close()
 
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            c.mint.copy(alpha = if (c.isDark) 0.30f else 0.22f),
+                            c.mint.copy(alpha = if (c.isDark) 0.28f else 0.22f),
                             c.mint.copy(alpha = 0.0f)
                         ),
                         startY = topPad,
@@ -190,18 +206,35 @@ fun RollingLoudnessChart(
                 drawPath(
                     path = linePath,
                     color = c.mint,
-                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            // Crisp live head dot at the active right tip (teal normally, coral when >= 65 dB)
+            if (visPts.isNotEmpty()) {
+                val (headPos, headDb) = visPts.last()
+                val dotColor = if (headDb >= 65f) c.coral else c.mint
+                drawCircle(
+                    color = if (c.isDark) c.plotBg else c.card,
+                    radius = 5.5.dp.toPx(),
+                    center = headPos
+                )
+                drawCircle(
+                    color = dotColor,
+                    radius = 4.dp.toPx(),
+                    center = headPos
                 )
             }
         }
 
         // Orange dashed threshold line (shown only during active recording / paused session)
         if (showThreshold) {
-            val thrY = dbToY(thresholdDbfs)
+            val thrPosDb = AudioMath.toPositiveDb(thresholdDbfs, calibrationOffset)
+            val thrY = posDbToY(thrPosDb)
             drawLine(
                 color = c.amber,
                 start = Offset(leftPad, thrY),
-                end = Offset(size.width - rightPad, thrY),
+                end = Offset(leftPad + plotW, thrY),
                 strokeWidth = 1.5.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
             )
@@ -209,8 +242,9 @@ fun RollingLoudnessChart(
             val thrTextW = thrLabelPaint.measureText(thrText)
             val pillX = leftPad + 6.dp.toPx()
             val pillBaselineY = (thrY - 6.dp.toPx()).coerceAtLeast(topPad + 11.dp.toPx())
+            val pillBg = if (c.isDark) c.plotBg else c.card
             drawRoundRect(
-                color = c.plotBg.copy(alpha = 0.92f),
+                color = pillBg.copy(alpha = 0.92f),
                 topLeft = Offset(pillX - 4.dp.toPx(), pillBaselineY - 11.dp.toPx()),
                 size = Size(thrTextW + 8.dp.toPx(), 14.dp.toPx()),
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
@@ -224,19 +258,22 @@ fun RollingLoudnessChart(
         }
 
         // Orange triangle event markers above spikes
-        val triSize = 5.dp.toPx()
-        events.forEach { ev ->
-            val rel = (ev.epochMs - startTimeMs).toFloat() / windowMs.toFloat()
-            if (rel in 0f..1f) {
-                val x = leftPad + rel * plotW
-                val y = (dbToY(ev.peakDbfs) - 4.dp.toPx()).coerceIn(topPad + triSize, size.height - bottomPad)
-                val tri = Path().apply {
-                    moveTo(x, y)
-                    lineTo(x - triSize, y - triSize * 1.4f)
-                    lineTo(x + triSize, y - triSize * 1.4f)
-                    close()
+        if (sessionStartEpochMs > 0L) {
+            val triSize = 4.8.dp.toPx()
+            events.forEach { ev ->
+                val tSec = (ev.epochMs - sessionStartEpochMs) / 1000f
+                if (tSec in tStart..tEnd) {
+                    val x = secToX(tSec)
+                    val evPosDb = AudioMath.toPositiveDb(ev.peakDbfs, calibrationOffset)
+                    val y = (posDbToY(evPosDb) - 4.dp.toPx()).coerceIn(topPad + triSize, baseY)
+                    val tri = Path().apply {
+                        moveTo(x, y)
+                        lineTo(x - triSize, y - triSize * 1.4f)
+                        lineTo(x + triSize, y - triSize * 1.4f)
+                        close()
+                    }
+                    drawPath(tri, color = c.orange)
                 }
-                drawPath(tri, color = c.orange)
             }
         }
     }

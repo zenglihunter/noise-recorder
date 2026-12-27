@@ -35,12 +35,14 @@ object AudioExporter {
         startMs: Long = 0L,
         endMs: Long = meta.durationMs,
         isRawExport: Boolean,
+        noiseReduction: Boolean = false,
         isCancelled: () -> Boolean = { false },
         onProgress: (Float) -> Unit = {}
     ): ExportResult {
         val safeStart = if (isRawExport) 0L else startMs.coerceIn(0L, meta.durationMs)
         val safeEnd = if (isRawExport) meta.durationMs else endMs.coerceIn(safeStart + 100L, meta.durationMs).coerceAtMost(meta.durationMs)
         val effectiveGain = if (isRawExport) 1f else gain.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN)
+        val applyNr = !isRawExport && noiseReduction
         val clipStartEpoch = SegmentedPcmReader.epochMsAtOffset(meta, safeStart)
         val ts = AudioMath.formatFileTimestamp(clipStartEpoch)
         val isTrimmed = !isRawExport && (safeStart > 50L || safeEnd < meta.durationMs - 50L)
@@ -50,6 +52,7 @@ object AudioExporter {
                 append("raw")
             } else {
                 append("${effectiveGain.roundToInt()}x")
+                if (applyNr) append("_nr")
                 if (isTrimmed) append("_clip")
             }
         }
@@ -68,6 +71,7 @@ object AudioExporter {
             val chunk = ShortArray(4096)
             val byteBuf = ByteArray(chunk.size * 2)
             val dcBlocker = AudioMath.DcBlocker(sampleRate)
+            val noiseReducer = if (applyNr) AudioMath.NoiseFloorReducer(sampleRate) else null
 
             BufferedOutputStream(FileOutputStream(outFile, false), 16384).use { bos ->
                 bos.write(WavHeader.buildHeader(sampleRate, 0L))
@@ -80,8 +84,14 @@ object AudioExporter {
                     val read = reader.readSamples(chunk, need)
                     if (read <= 0) break
 
-                    if (!isRawExport && effectiveGain > 1.001f) {
-                        AudioMath.applyGainAndLimitInPlace(chunk, read, effectiveGain, dcBlocker)
+                    if (!isRawExport && (effectiveGain > 1.001f || noiseReducer != null)) {
+                        AudioMath.applyGainAndLimitInPlace(
+                            chunk,
+                            read,
+                            effectiveGain,
+                            dcBlocker = if (noiseReducer == null) dcBlocker else null,
+                            noiseReducer = noiseReducer
+                        )
                     }
 
                     var bi = 0

@@ -48,6 +48,20 @@ class AppPreferences(context: Context) {
             .putFloat("playback_gain", value.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN))
             .apply()
 
+    var curveWindowSeconds: Int
+        get() {
+            val raw = prefs.getInt("curve_window_seconds", 30)
+            return if (raw == 30 || raw == 60 || raw == 120) raw else 30
+        }
+        set(value) {
+            val safe = if (value == 30 || value == 60 || value == 120) value else 30
+            prefs.edit().putInt("curve_window_seconds", safe).apply()
+        }
+
+    var noiseReductionEnabled: Boolean
+        get() = prefs.getBoolean("noise_reduction_enabled", true)
+        set(value) = prefs.edit().putBoolean("noise_reduction_enabled", value).apply()
+
     var onboardingShown: Boolean
         get() = prefs.getBoolean("onboarding_shown", false)
         set(value) = prefs.edit().putBoolean("onboarding_shown", value).apply()

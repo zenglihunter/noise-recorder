@@ -35,6 +35,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,7 +86,9 @@ fun PlaybackScreen(
     calibrationOffset: Float,
     darkTheme: Boolean,
     initialGain: Float,
+    initialNoiseReduction: Boolean,
     onGainPersisted: (Float) -> Unit,
+    onNoiseReductionPersisted: (Boolean) -> Unit,
     onVideoCreated: (String) -> Unit,
     onOpenVideo: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -97,7 +101,12 @@ fun PlaybackScreen(
 
     // Auto-select peak-targeted clean gain for this recording so sound stays loud yet crisp
     val player = remember(meta.id) {
-        SegmentedPlayer(recordingDir, meta, suggestedGain)
+        SegmentedPlayer(
+            recordingDir = recordingDir,
+            meta = meta,
+            initialGain = suggestedGain,
+            initialNoiseReduction = initialNoiseReduction
+        )
     }
     val playerState by player.state.collectAsState()
 
@@ -138,7 +147,10 @@ fun PlaybackScreen(
         exportError = null
         exportProgress = ExportProgress(
             active = true,
-            title = if (isRaw) "导出原始录音 WAV" else "导出放大版 WAV (${gainInt}×)",
+            title = if (isRaw) "导出原始录音 WAV" else {
+                val nrTag = if (playerState.noiseReductionEnabled) "·降底噪" else ""
+                "导出放大版 WAV (${gainInt}×$nrTag)"
+            },
             progress = 0f,
             detail = "准备中..."
         )
@@ -153,6 +165,7 @@ fun PlaybackScreen(
                         startMs = effectiveStart,
                         endMs = effectiveEnd,
                         isRawExport = isRaw,
+                        noiseReduction = if (isRaw) false else playerState.noiseReductionEnabled,
                         isCancelled = { cancelFlag.get() },
                         onProgress = { p ->
                             exportProgress = exportProgress.copy(
@@ -196,6 +209,7 @@ fun PlaybackScreen(
                         endMs = effectiveEnd,
                         calibrationOffset = calibrationOffset,
                         darkTheme = darkTheme,
+                        noiseReduction = playerState.noiseReductionEnabled,
                         isCancelled = { cancelFlag.get() },
                         onProgress = { p, detail ->
                             exportProgress = exportProgress.copy(progress = p, detail = detail)
@@ -441,6 +455,51 @@ fun PlaybackScreen(
                 ),
                 modifier = Modifier.height(30.dp)
             )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Optional Noise-Floor Reduction Toggle (playback & export only; raw WAV stays untouched)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.plotBg)
+                    .clickable {
+                        val next = !playerState.noiseReductionEnabled
+                        player.setNoiseReduction(next)
+                        onNoiseReductionPersisted(next)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = "降底噪（突出噪音）",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.textPrimary
+                    )
+                    Text(
+                        text = "减弱空调与底噪嘶声，仅影响回放与导出，不修改原始录音",
+                        fontSize = 11.sp,
+                        color = c.textMuted
+                    )
+                }
+                Switch(
+                    checked = playerState.noiseReductionEnabled,
+                    onCheckedChange = { enabled ->
+                        player.setNoiseReduction(enabled)
+                        onNoiseReductionPersisted(enabled)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = c.onMint,
+                        checkedTrackColor = c.mint,
+                        uncheckedThumbColor = c.textMuted,
+                        uncheckedTrackColor = c.surfaceAlt
+                    )
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 

@@ -72,12 +72,15 @@ import kotlin.math.roundToInt
 fun RecordScreen(
     snapshot: LiveRecordingSnapshot,
     calibrationOffset: Float,
+    curveWindowSeconds: Int,
     hasMicPermission: Boolean,
+    onCurveWindowChange: (Int) -> Unit,
     onRequestPermission: () -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onResumeRecording: () -> Unit,
     onResetPeak: () -> Unit,
+    onResetAmbientSession: () -> Unit,
     onThresholdChange: (Float) -> Unit,
     onMonitorEnabledChange: (Boolean) -> Unit,
     onMonitorGainChange: (Float) -> Unit,
@@ -99,8 +102,32 @@ fun RecordScreen(
     val liveDbfs = if (isRecording) snapshot.currentDbfs else snapshot.ambientDbfs
     val livePositiveDb = AudioMath.toPositiveDb(liveDbfs, calibrationOffset)
     val liveRollingPoints = if (isRecording || isPaused) snapshot.rollingPoints else snapshot.ambientRollingPoints
-    val hasPeak = snapshot.sessionPeakDbfs > AudioMath.MIN_DBFS + 0.5f
-    val peakPositiveDb = if (hasPeak) AudioMath.toPositiveDb(snapshot.sessionPeakDbfs, calibrationOffset) else null
+
+    val sessionMaxDbfs = if (isRecording || isPaused) snapshot.sessionPeakDbfs else snapshot.ambientMaxDbfs
+    val sessionAvgDbfs = if (isRecording || isPaused) snapshot.recordingAvgDbfs else snapshot.ambientAvgDbfs
+    val hasPeak = sessionMaxDbfs > AudioMath.MIN_DBFS + 0.5f
+    val hasAvg = sessionAvgDbfs > AudioMath.MIN_DBFS + 0.5f
+    val peakPositiveDb = if (hasPeak) AudioMath.toPositiveDb(sessionMaxDbfs, calibrationOffset) else null
+
+    val sessionStartEpochMs = if (isRecording || isPaused) snapshot.startEpochMs else snapshot.ambientStartEpochMs
+    val sessionNowEpochMs = if (isRecording || isPaused) {
+        maxOf(
+            snapshot.startEpochMs + snapshot.elapsedMs,
+            snapshot.rollingPoints.lastOrNull()?.timestampMs ?: snapshot.startEpochMs
+        )
+    } else {
+        maxOf(
+            snapshot.ambientNowEpochMs,
+            snapshot.ambientRollingPoints.lastOrNull()?.timestampMs ?: snapshot.ambientStartEpochMs
+        )
+    }
+    val elapsedDisplaySec = if (isRecording || isPaused) {
+        (snapshot.elapsedMs / 1000L).coerceAtLeast(0L)
+    } else if (snapshot.ambientStartEpochMs > 0L) {
+        ((sessionNowEpochMs - snapshot.ambientStartEpochMs) / 1000L).coerceAtLeast(0L)
+    } else {
+        0L
+    }
 
     Column(
         modifier = modifier
@@ -185,11 +212,13 @@ fun RecordScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { onResetPeak() }
+                                .clickable {
+                                    if (isRecording || isPaused) onResetPeak() else onResetAmbientSession()
+                                }
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = "峰值 ${if (hasPeak) AudioMath.formatDbOneDecimalWithUnit(snapshot.sessionPeakDbfs, calibrationOffset) else "--"}",
+                                text = "峰值 ${if (hasPeak) AudioMath.formatDbOneDecimalWithUnit(sessionMaxDbfs, calibrationOffset) else "--"}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = c.mintBright
@@ -291,7 +320,7 @@ fun RecordScreen(
             }
         }
 
-        // Smooth 1-Minute Rolling Loudness Curve Card
+        // Fixed-axis Rolling Loudness Curve Card (30s / 1m / 2m, default 30s)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -304,16 +333,121 @@ fun RecordScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("声音波动曲线", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-                Text(
-                    text = if (isRecording) "录音中 · 最近 1 分钟" else "最近 1 分钟",
-                    fontSize = 12.sp,
-                    color = c.textMuted
-                )
+
+                // Segmented window switcher: 30秒 | 1分钟 | 2分钟
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(c.surfaceAlt)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val options = listOf(30 to "30秒", 60 to "1分钟", 120 to "2分钟")
+                    options.forEach { (sec, label) ->
+                        val active = curveWindowSeconds == sec
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) c.textPrimary else c.textMuted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) c.card else Color.Transparent)
+                                .clickable { onCurveWindowChange(sec) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Compact Session Stats Row above curve: 平均 / 最高 + 已监测/已录 + reset button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text("平均", fontSize = 11.sp, color = c.textMuted)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = if (hasAvg) AudioMath.formatDbOneDecimal(sessionAvgDbfs, calibrationOffset) else "--.-",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = c.textPrimary
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "dB",
+                                fontSize = 11.sp,
+                                color = c.textMuted,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text("最高", fontSize = 11.sp, color = c.textMuted)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = if (hasPeak) AudioMath.formatDbOneDecimal(sessionMaxDbfs, calibrationOffset) else "--.-",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (hasPeak) c.amber else c.textMuted
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "dB",
+                                fontSize = 11.sp,
+                                color = c.textMuted,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 2.dp)
+                ) {
+                    Text(
+                        text = if (isRecording || isPaused) "本次 ${elapsedDisplaySec}s" else "已监测 ${elapsedDisplaySec}s",
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.textSecondary
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "重置本次统计",
+                        tint = c.textMuted,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (isRecording || isPaused) onResetPeak() else onResetAmbientSession()
+                            }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             RollingLoudnessChart(
                 points = liveRollingPoints,
                 events = if (isRecording || isPaused) snapshot.events else emptyList(),
+                windowSeconds = curveWindowSeconds,
+                sessionStartEpochMs = sessionStartEpochMs,
+                currentEpochMs = sessionNowEpochMs,
                 thresholdDbfs = snapshot.thresholdDbfs,
                 calibrationOffset = calibrationOffset,
                 showThreshold = isRecording || isPaused
