@@ -62,6 +62,7 @@ import com.noiserecorder.app.export.WaveformVideoExporter
 import com.noiserecorder.app.model.ExportProgress
 import com.noiserecorder.app.model.ExportResult
 import com.noiserecorder.app.model.RecordingMeta
+import com.noiserecorder.app.storage.ExportedVideoRepository
 import com.noiserecorder.app.storage.RecordingRepository
 import com.noiserecorder.app.storage.SegmentedPcmReader
 import com.noiserecorder.app.ui.components.InteractiveWaveformView
@@ -78,10 +79,13 @@ fun PlaybackScreen(
     meta: RecordingMeta,
     initialSeekMs: Long?,
     repository: RecordingRepository,
+    videoRepository: ExportedVideoRepository,
     calibrationOffset: Float,
     darkTheme: Boolean,
     initialGain: Float,
     onGainPersisted: (Float) -> Unit,
+    onVideoCreated: (String) -> Unit,
+    onOpenVideo: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = AppTheme.colors
@@ -184,6 +188,7 @@ fun PlaybackScreen(
                     WaveformVideoExporter.exportMp4(
                         context = context,
                         repository = repository,
+                        videoRepository = videoRepository,
                         meta = meta,
                         gain = playerState.gain,
                         startMs = effectiveStart,
@@ -199,6 +204,7 @@ fun PlaybackScreen(
             }.onSuccess { result ->
                 exportProgress = ExportProgress()
                 exportResult = result
+                result.exportedVideoId?.let { onVideoCreated(it) }
             }.onFailure { err ->
                 exportProgress = ExportProgress()
                 if (err !is InterruptedException) {
@@ -672,8 +678,18 @@ fun PlaybackScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { exportResult = null }) {
-                    Text("知道了", color = c.textMuted)
+                val vidId = res.exportedVideoId
+                if (vidId != null) {
+                    TextButton(onClick = {
+                        exportResult = null
+                        onOpenVideo(vidId)
+                    }) {
+                        Text("去视频库查看", color = c.mintBright, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    TextButton(onClick = { exportResult = null }) {
+                        Text("知道了", color = c.textMuted)
+                    }
                 }
             }
         )

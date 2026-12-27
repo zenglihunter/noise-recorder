@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -69,6 +70,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.noiserecorder.app.audio.AmbientMonitor
 import com.noiserecorder.app.export.AudioExporter
+import com.noiserecorder.app.model.ExportedVideoMeta
 import com.noiserecorder.app.model.RecordingMeta
 import com.noiserecorder.app.model.RecordingState
 import com.noiserecorder.app.service.RecordingService
@@ -77,6 +79,8 @@ import com.noiserecorder.app.ui.components.PermissionRationaleDialog
 import com.noiserecorder.app.ui.screens.LibraryScreen
 import com.noiserecorder.app.ui.screens.PlaybackScreen
 import com.noiserecorder.app.ui.screens.RecordScreen
+import com.noiserecorder.app.ui.screens.VideoLibraryScreen
+import com.noiserecorder.app.ui.screens.VideoPlayerScreen
 import com.noiserecorder.app.ui.theme.AppTheme
 import com.noiserecorder.app.ui.theme.NoiseRecorderTheme
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +90,9 @@ import kotlinx.coroutines.withContext
 private enum class AppTab {
     RECORD,
     LIBRARY,
-    PLAYBACK
+    VIDEOS,
+    PLAYBACK,
+    VIDEO_PLAYER
 }
 
 class MainActivity : ComponentActivity() {
@@ -135,13 +141,16 @@ private fun NoiseRecorderRoot(
 
     val snapshot by app.liveSnapshot.collectAsState()
     val libraryRevision by app.libraryRevision.collectAsState()
+    val videoLibraryRevision by app.videoLibraryRevision.collectAsState()
     val recoveredCount by app.recoveredCount.collectAsState()
 
     var currentTab by remember { mutableStateOf(AppTab.RECORD) }
     var audioSourcePref by remember { mutableStateOf(app.prefs.audioSourcePreference) }
     var calibrationOffset by remember { mutableStateOf(app.prefs.calibrationOffsetDb) }
     var recordings by remember { mutableStateOf<List<RecordingMeta>>(emptyList()) }
+    var exportedVideos by remember { mutableStateOf<List<ExportedVideoMeta>>(emptyList()) }
     var selectedRecording by remember { mutableStateOf<RecordingMeta?>(null) }
+    var selectedVideo by remember { mutableStateOf<ExportedVideoMeta?>(null) }
     var initialSeekMs by remember { mutableStateOf<Long?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showPermDialog by remember { mutableStateOf(false) }
@@ -270,16 +279,25 @@ private fun NoiseRecorderRoot(
         }
     }
 
-    LaunchedEffect(libraryRevision, currentTab) {
+    LaunchedEffect(libraryRevision, videoLibraryRevision, currentTab) {
         val loaded = withContext(Dispatchers.IO) {
             app.repository.listRecordings()
         }
+        val loadedVideos = withContext(Dispatchers.IO) {
+            app.videoRepository.listVideos()
+        }
         recordings = loaded
+        exportedVideos = loadedVideos
         availableBytes = withContext(Dispatchers.IO) { app.repository.getAvailableBytes() }
-        totalUsedBytes = withContext(Dispatchers.IO) { app.repository.getTotalRecordingsBytes() }
+        totalUsedBytes = withContext(Dispatchers.IO) {
+            app.repository.getTotalRecordingsBytes() + app.videoRepository.getTotalVideosBytes()
+        }
 
         selectedRecording?.let { sel ->
             selectedRecording = loaded.firstOrNull { it.id == sel.id }
+        }
+        selectedVideo?.let { sel ->
+            selectedVideo = loadedVideos.firstOrNull { it.id == sel.id }
         }
     }
 
@@ -304,8 +322,8 @@ private fun NoiseRecorderRoot(
         }
     }
 
-    BackHandler(enabled = currentTab == AppTab.PLAYBACK) {
-        currentTab = AppTab.LIBRARY
+    BackHandler(enabled = currentTab == AppTab.PLAYBACK || currentTab == AppTab.VIDEO_PLAYER) {
+        currentTab = if (currentTab == AppTab.VIDEO_PLAYER) AppTab.VIDEOS else AppTab.LIBRARY
     }
 
     Scaffold(
@@ -328,21 +346,28 @@ private fun NoiseRecorderRoot(
             TopBar(
                 currentTab = currentTab,
                 darkTheme = darkTheme,
-                playbackTitle = selectedRecording?.displayName,
-                onBack = { currentTab = AppTab.LIBRARY },
+                detailTitle = when (currentTab) {
+                    AppTab.PLAYBACK -> selectedRecording?.displayName
+                    AppTab.VIDEO_PLAYER -> selectedVideo?.displayName
+                    else -> null
+                },
+                onBack = {
+                    currentTab = if (currentTab == AppTab.VIDEO_PLAYER) AppTab.VIDEOS else AppTab.LIBRARY
+                },
                 onToggleTheme = { onDarkThemeChange(!darkTheme) },
                 onSettingsClick = {
                     availableBytes = app.repository.getAvailableBytes()
-                    totalUsedBytes = app.repository.getTotalRecordingsBytes()
+                    totalUsedBytes = app.repository.getTotalRecordingsBytes() + app.videoRepository.getTotalVideosBytes()
                     showSettingsSheet = true
                 }
             )
         },
         bottomBar = {
-            if (currentTab != AppTab.PLAYBACK) {
+            if (currentTab != AppTab.PLAYBACK && currentTab != AppTab.VIDEO_PLAYER) {
                 BottomNavBar(
                     currentTab = currentTab,
                     libraryCount = recordings.size,
+                    videoCount = exportedVideos.size,
                     onSelectTab = { currentTab = it }
                 )
             }
@@ -480,6 +505,69 @@ private fun NoiseRecorderRoot(
                     )
                 }
 
+                AppTab.VIDEOS -> {
+                    VideoLibraryScreen(
+                        videos = exportedVideos,
+                        videoRepository = app.videoRepository,
+                        availableBytes = availableBytes,
+                        onOpenVideo = { vid ->
+                            selectedVideo = vid
+                            currentTab = AppTab.VIDEO_PLAYER
+                        },
+                        onEditVideoInfo = { vid, newTitle, newNote ->
+                            scope.launch(Dispatchers.IO) {
+                                app.videoRepository.updateTitleAndNote(vid.id, newTitle, newNote)
+                                app.notifyVideoLibraryChanged()
+                            }
+                        },
+                        onDeleteVideo = { vid, deleteGalleryToo ->
+                            scope.launch {
+                                val galleryDeleted = withContext(Dispatchers.IO) {
+                                    app.videoRepository.deleteVideo(vid.id)
+                                    if (deleteGalleryToo) {
+                                        AudioExporter.deleteMediaStoreUri(context, vid.mediaStoreUri)
+                                    } else false
+                                }
+                                app.notifyVideoLibraryChanged()
+                                val msg = if (deleteGalleryToo && galleryDeleted) {
+                                    "已删除视频及相册副本"
+                                } else {
+                                    "已从视频库删除"
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        onShareVideo = { vid ->
+                            val file = app.videoRepository.getVideoFile(vid)
+                            if (file.exists()) {
+                                AudioExporter.shareFile(context, file, "video/mp4", "分享 ${vid.displayName}")
+                            } else {
+                                scope.launch { snackbarHostState.showSnackbar("视频文件不存在") }
+                            }
+                        },
+                        onResaveToGallery = { vid ->
+                            scope.launch {
+                                val file = app.videoRepository.getVideoFile(vid)
+                                val saved = withContext(Dispatchers.IO) {
+                                    if (file.exists()) {
+                                        AudioExporter.saveVideoToGallery(context, file, vid.fileName)
+                                    } else null
+                                }
+                                if (saved != null) {
+                                    withContext(Dispatchers.IO) {
+                                        app.videoRepository.updateMediaStoreUri(vid.id, saved.toString())
+                                    }
+                                    app.notifyVideoLibraryChanged()
+                                    snackbarHostState.showSnackbar("已重新保存到相册 Movies/NoiseRecorder")
+                                } else {
+                                    snackbarHostState.showSnackbar("保存相册失败")
+                                }
+                            }
+                        },
+                        onGoToLibrary = { currentTab = AppTab.LIBRARY }
+                    )
+                }
+
                 AppTab.PLAYBACK -> {
                     val rec = selectedRecording
                     if (rec == null) {
@@ -489,10 +577,80 @@ private fun NoiseRecorderRoot(
                             meta = rec,
                             initialSeekMs = initialSeekMs,
                             repository = app.repository,
+                            videoRepository = app.videoRepository,
                             calibrationOffset = calibrationOffset,
                             darkTheme = darkTheme,
                             initialGain = app.prefs.playbackGain,
-                            onGainPersisted = { app.prefs.playbackGain = it }
+                            onGainPersisted = { app.prefs.playbackGain = it },
+                            onVideoCreated = { app.notifyVideoLibraryChanged() },
+                            onOpenVideo = { vidId ->
+                                scope.launch {
+                                    val loadedVid = withContext(Dispatchers.IO) {
+                                        app.videoRepository.loadMeta(vidId)
+                                    }
+                                    if (loadedVid != null) {
+                                        selectedVideo = loadedVid
+                                        currentTab = AppTab.VIDEO_PLAYER
+                                    } else {
+                                        currentTab = AppTab.VIDEOS
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+
+                AppTab.VIDEO_PLAYER -> {
+                    val vid = selectedVideo
+                    if (vid == null) {
+                        currentTab = AppTab.VIDEOS
+                    } else {
+                        val sourceRec = recordings.firstOrNull { it.id == vid.sourceRecordingId }
+                        VideoPlayerScreen(
+                            meta = vid,
+                            videoRepository = app.videoRepository,
+                            hasSourceRecording = sourceRec != null,
+                            onUpdateInfo = { newTitle, newNote ->
+                                scope.launch {
+                                    val updated = withContext(Dispatchers.IO) {
+                                        app.videoRepository.updateTitleAndNote(vid.id, newTitle, newNote)
+                                    }
+                                    if (updated != null) selectedVideo = updated
+                                    app.notifyVideoLibraryChanged()
+                                    snackbarHostState.showSnackbar("已保存视频信息")
+                                }
+                            },
+                            onVideoTrimmed = { trimmed ->
+                                app.notifyVideoLibraryChanged()
+                                selectedVideo = trimmed
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("已另存为新视频：${trimmed.displayName}")
+                                }
+                            },
+                            onOpenSourceRecording = {
+                                if (sourceRec != null) {
+                                    selectedRecording = sourceRec
+                                    initialSeekMs = null
+                                    currentTab = AppTab.PLAYBACK
+                                }
+                            },
+                            onDeleteVideo = { deleteGalleryToo ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        app.videoRepository.deleteVideo(vid.id)
+                                        if (deleteGalleryToo) {
+                                            AudioExporter.deleteMediaStoreUri(context, vid.mediaStoreUri)
+                                        }
+                                    }
+                                    selectedVideo = null
+                                    app.notifyVideoLibraryChanged()
+                                    currentTab = AppTab.VIDEOS
+                                    snackbarHostState.showSnackbar("已删除视频")
+                                }
+                            },
+                            onMessage = { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
                         )
                     }
                 }
@@ -541,7 +699,7 @@ private fun NoiseRecorderRoot(
 private fun TopBar(
     currentTab: AppTab,
     darkTheme: Boolean,
-    playbackTitle: String?,
+    detailTitle: String?,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onSettingsClick: () -> Unit
@@ -558,7 +716,7 @@ private fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
         ) {
-            if (currentTab == AppTab.PLAYBACK) {
+            if (currentTab == AppTab.PLAYBACK || currentTab == AppTab.VIDEO_PLAYER) {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -581,7 +739,9 @@ private fun TopBar(
                 text = when (currentTab) {
                     AppTab.RECORD -> "噪音取证"
                     AppTab.LIBRARY -> "录音库"
-                    AppTab.PLAYBACK -> playbackTitle ?: "回放与编辑"
+                    AppTab.VIDEOS -> "视频库"
+                    AppTab.PLAYBACK -> detailTitle ?: "回放与编辑"
+                    AppTab.VIDEO_PLAYER -> detailTitle ?: "视频预览与编辑"
                 },
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
@@ -633,6 +793,7 @@ private fun TopBar(
 private fun BottomNavBar(
     currentTab: AppTab,
     libraryCount: Int,
+    videoCount: Int,
     onSelectTab: (AppTab) -> Unit
 ) {
     val c = AppTheme.colors
@@ -641,7 +802,7 @@ private fun BottomNavBar(
             .fillMaxWidth()
             .background(c.card)
             .border(1.dp, c.cardBorder)
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
         NavItem(
@@ -656,6 +817,13 @@ private fun BottomNavBar(
             icon = Icons.Rounded.FolderOpen,
             label = if (libraryCount > 0) "录音库 ($libraryCount)" else "录音库",
             onClick = { onSelectTab(AppTab.LIBRARY) },
+            modifier = Modifier.weight(1f)
+        )
+        NavItem(
+            selected = currentTab == AppTab.VIDEOS,
+            icon = Icons.Rounded.VideoLibrary,
+            label = if (videoCount > 0) "视频 ($videoCount)" else "视频",
+            onClick = { onSelectTab(AppTab.VIDEOS) },
             modifier = Modifier.weight(1f)
         )
     }

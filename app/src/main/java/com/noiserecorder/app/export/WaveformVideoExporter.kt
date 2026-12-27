@@ -15,12 +15,15 @@ import android.media.MediaMuxer
 import androidx.core.content.FileProvider
 import com.noiserecorder.app.audio.AudioMath
 import com.noiserecorder.app.model.ExportResult
+import com.noiserecorder.app.model.ExportedVideoMeta
 import com.noiserecorder.app.model.NoiseEvent
 import com.noiserecorder.app.model.RecordingMeta
+import com.noiserecorder.app.storage.ExportedVideoRepository
 import com.noiserecorder.app.storage.RecordingRepository
 import com.noiserecorder.app.storage.SegmentedPcmReader
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -52,6 +55,7 @@ object WaveformVideoExporter {
     fun exportMp4(
         context: Context,
         repository: RecordingRepository,
+        videoRepository: ExportedVideoRepository,
         meta: RecordingMeta,
         gain: Float,
         startMs: Long,
@@ -66,9 +70,10 @@ object WaveformVideoExporter {
         val clipDurationMs = (safeEnd - safeStart).coerceAtLeast(200L)
         val clipStartEpoch = SegmentedPcmReader.epochMsAtOffset(meta, safeStart)
         val fileName = "noise_${AudioMath.formatFileTimestamp(clipStartEpoch)}.mp4"
+        val videoId = "vid_${AudioMath.formatFileTimestamp(System.currentTimeMillis())}_${UUID.randomUUID().toString().take(4)}"
 
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val outFile = File(exportDir, fileName)
+        val videoDir = videoRepository.createVideoDir(videoId)
+        val outFile = File(videoDir, fileName)
         if (outFile.exists()) outFile.delete()
 
         val sampleRate = meta.sampleRate.coerceIn(8000, 96000)
@@ -318,14 +323,32 @@ object WaveformVideoExporter {
                 muxer.stop()
                 muxerStopped = true
             }
-            onProgress(1f, "导出完成")
+            onProgress(0.99f, "生成封面并保存至视频库...")
+            val thumbFile = File(videoDir, "thumb.jpg")
+            VideoTrimmer.generateThumbnail(outFile, thumbFile, clipDurationMs)
 
             val galleryUri = AudioExporter.saveVideoToGallery(context, outFile, fileName)
+            val savedMeta = ExportedVideoMeta(
+                id = videoId,
+                fileName = fileName,
+                displayName = "噪音视频 ${AudioMath.formatShortDateTime(clipStartEpoch)}",
+                note = meta.note,
+                createdEpochMs = System.currentTimeMillis(),
+                recordedStartEpochMs = clipStartEpoch,
+                durationMs = clipDurationMs,
+                sizeBytes = outFile.length(),
+                eventCount = clipEvents.size,
+                sourceRecordingId = meta.id,
+                mediaStoreUri = galleryUri?.toString()
+            )
+            videoRepository.saveMetaAtomic(savedMeta)
+
             val shareUri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
                 outFile
             )
+            onProgress(1f, "导出完成")
             return ExportResult(
                 uriString = (galleryUri ?: shareUri).toString(),
                 filePath = outFile.absolutePath,
@@ -333,13 +356,14 @@ object WaveformVideoExporter {
                 mimeType = "video/mp4",
                 savedToGalleryOrMusic = galleryUri != null,
                 locationHint = if (galleryUri != null) {
-                    "已保存至相册 Movies/NoiseRecorder/$fileName"
+                    "已存入「视频库」并同步至相册 Movies/NoiseRecorder/$fileName"
                 } else {
-                    "已生成 MP4：$fileName"
-                }
+                    "已存入「视频库」：$fileName"
+                },
+                exportedVideoId = videoId
             )
         } catch (t: Throwable) {
-            outFile.delete()
+            videoDir.deleteRecursively()
             throw t
         } finally {
             runCatching { reader.close() }

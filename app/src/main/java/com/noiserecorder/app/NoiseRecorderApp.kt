@@ -4,6 +4,7 @@ import android.app.Application
 import com.noiserecorder.app.audio.AudioCaptureEngine
 import com.noiserecorder.app.model.LiveRecordingSnapshot
 import com.noiserecorder.app.storage.AppPreferences
+import com.noiserecorder.app.storage.ExportedVideoRepository
 import com.noiserecorder.app.storage.RecordingRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,8 @@ import java.io.File
 class NoiseRecorderApp : Application() {
 
     lateinit var repository: RecordingRepository
+        private set
+    lateinit var videoRepository: ExportedVideoRepository
         private set
     lateinit var prefs: AppPreferences
         private set
@@ -34,9 +37,13 @@ class NoiseRecorderApp : Application() {
     private val _libraryRevision = MutableStateFlow(0L)
     val libraryRevision: StateFlow<Long> = _libraryRevision.asStateFlow()
 
+    private val _videoLibraryRevision = MutableStateFlow(0L)
+    val videoLibraryRevision: StateFlow<Long> = _videoLibraryRevision.asStateFlow()
+
     override fun onCreate() {
         super.onCreate()
         repository = RecordingRepository(File(filesDir, "recordings"))
+        videoRepository = ExportedVideoRepository(File(filesDir, "videos"))
         prefs = AppPreferences(this)
         captureEngine = AudioCaptureEngine(this)
 
@@ -64,6 +71,10 @@ class NoiseRecorderApp : Application() {
 
     fun notifyLibraryChanged() {
         _libraryRevision.value = System.currentTimeMillis()
+    }
+
+    fun notifyVideoLibraryChanged() {
+        _videoLibraryRevision.value = System.currentTimeMillis()
     }
 
     fun consumeRecoveredNotice() {

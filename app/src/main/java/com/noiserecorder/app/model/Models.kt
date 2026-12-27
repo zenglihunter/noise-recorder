@@ -83,7 +83,22 @@ data class ExportResult(
     val displayName: String,
     val mimeType: String,
     val savedToGalleryOrMusic: Boolean,
-    val locationHint: String
+    val locationHint: String,
+    val exportedVideoId: String? = null
+)
+
+data class ExportedVideoMeta(
+    val id: String,
+    val fileName: String,
+    val displayName: String,
+    val note: String = "",
+    val createdEpochMs: Long,
+    val recordedStartEpochMs: Long,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val eventCount: Int = 0,
+    val sourceRecordingId: String = "",
+    val mediaStoreUri: String? = null
 )
 
 // Reserved for P1 scheduled recording / event-only / retention features

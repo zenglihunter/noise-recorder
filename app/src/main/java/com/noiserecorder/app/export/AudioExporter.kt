@@ -168,6 +168,21 @@ object AudioExporter {
         }.getOrNull()
     }
 
+    fun deleteMediaStoreUri(context: Context, uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            context.contentResolver.delete(uri, null, null) > 0
+        }.getOrDefault(false)
+    }
+
+    fun isMediaStoreUriAlive(context: Context, uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return runCatching {
+            context.contentResolver.openFileDescriptor(Uri.parse(uriString), "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+
     fun shareFile(context: Context, file: File, mimeType: String, title: String) {
         val uri = FileProvider.getUriForFile(
             context,
