@@ -68,12 +68,12 @@ class AudioCaptureEngine(private val context: Context) {
         }
     }
 
-    fun probeDiagnosticsOnly(preference: AudioSourcePreference = AudioSourcePreference.AUTO_UNPROCESSED): AudioDiagnostics {
+    fun probeDiagnosticsOnly(preference: AudioSourcePreference = AudioSourcePreference.VOICE_RECOGNITION): AudioDiagnostics {
         val propSupported = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
         val hint = when (preference) {
+            AudioSourcePreference.VOICE_RECOGNITION -> "VOICE_RECOGNITION（清晰平衡默认）"
+            AudioSourcePreference.HIGH_SENSITIVITY_MIC -> "MIC（系统同款高响度）"
             AudioSourcePreference.AUTO_UNPROCESSED -> if (propSupported) "UNPROCESSED (支持)" else "待启动实测 (UNPROCESSED优先)"
-            AudioSourcePreference.HIGH_SENSITIVITY_MIC -> "MIC（高灵敏度偏好）"
-            AudioSourcePreference.VOICE_RECOGNITION -> "VOICE_RECOGNITION（平衡偏好）"
         }
         return AudioDiagnostics(
             audioSourceName = hint,
@@ -94,7 +94,7 @@ class AudioCaptureEngine(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun openRecorder(preference: AudioSourcePreference = AudioSourcePreference.AUTO_UNPROCESSED): OpenedRecorder {
+    fun openRecorder(preference: AudioSourcePreference = AudioSourcePreference.VOICE_RECOGNITION): OpenedRecorder {
         val propSupported = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
         val sourceCandidates = when (preference) {
             AudioSourcePreference.AUTO_UNPROCESSED -> listOf(

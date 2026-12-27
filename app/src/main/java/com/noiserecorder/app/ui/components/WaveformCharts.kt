@@ -80,7 +80,7 @@ fun RollingLoudnessChart(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(190.dp)
+            .height(170.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(c.plotBg)
             .border(1.dp, c.cardBorder, RoundedCornerShape(12.dp))
@@ -181,10 +181,18 @@ fun RollingLoudnessChart(
         )
         val thrText = "门限 ${AudioMath.formatDbWithUnit(thresholdDbfs, calibrationOffset)}"
         val thrTextW = thrLabelPaint.measureText(thrText)
+        val pillX = leftPad + 6.dp.toPx()
+        val pillBaselineY = (thrY - 6.dp.toPx()).coerceAtLeast(topPad + 11.dp.toPx())
+        drawRoundRect(
+            color = c.plotBg.copy(alpha = 0.92f),
+            topLeft = Offset(pillX - 4.dp.toPx(), pillBaselineY - 11.dp.toPx()),
+            size = Size(thrTextW + 8.dp.toPx(), 14.dp.toPx()),
+            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+        )
         drawContext.canvas.nativeCanvas.drawText(
             thrText,
-            (size.width - rightPad - thrTextW - 4.dp.toPx()).coerceAtLeast(leftPad + 4.dp.toPx()),
-            (thrY - 5.dp.toPx()).coerceAtLeast(topPad + 10.dp.toPx()),
+            pillX,
+            pillBaselineY,
             thrLabelPaint
         )
 

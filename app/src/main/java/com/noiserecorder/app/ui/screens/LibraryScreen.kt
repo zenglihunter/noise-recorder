@@ -323,7 +323,7 @@ private fun RecordingCard(
         ) {
             MetaChip("时长", AudioMath.formatDuration(meta.durationMs))
             MetaChip(
-                "峰值(估算)",
+                "峰值(参考)",
                 if (meta.peakDbfs <= AudioMath.MIN_DBFS + 0.5f) "--"
                 else AudioMath.formatDbWithUnit(meta.peakDbfs, calibrationOffset),
                 accent = true

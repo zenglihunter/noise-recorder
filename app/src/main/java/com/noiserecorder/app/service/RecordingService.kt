@@ -359,6 +359,7 @@ class RecordingService : Service() {
             val readChunkSize = 1024 // ~21ms at 48kHz for low-latency curve & crisp event timing
             val rawSamples = ShortArray(readChunkSize)
             val monitorSamples = ShortArray(readChunkSize)
+            val monitorDcBlocker = AudioMath.DcBlocker(sampleRate)
 
             var lastUiUpdateMs = 0L
             var lastNotifUpdateMs = 0L
@@ -467,16 +468,17 @@ class RecordingService : Service() {
                     bucketStartWallMs = chunkEpochMs
                 }
 
-                // Optional live headphone monitoring (soft-limited, never alters raw WAV)
+                // Optional live headphone monitoring (soft-limited + DC blocker, never alters raw WAV)
                 if (monitorEnabled) {
                     if (monitorTrack == null) {
+                        monitorDcBlocker.reset()
                         monitorTrack = runCatching {
                             app.captureEngine.createMonitorTrack(sampleRate).also { it.play() }
                         }.getOrNull()
                     }
                     if (monitorTrack != null) {
                         System.arraycopy(rawSamples, 0, monitorSamples, 0, readCount)
-                        AudioMath.applyGainAndLimitInPlace(monitorSamples, readCount, monitorGain)
+                        AudioMath.applyGainAndLimitInPlace(monitorSamples, readCount, monitorGain, monitorDcBlocker)
                         monitorTrack.write(monitorSamples, 0, readCount, AudioTrack.WRITE_NON_BLOCKING)
                     }
                 } else if (monitorTrack != null) {

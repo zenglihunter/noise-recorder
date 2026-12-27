@@ -158,6 +158,7 @@ class SegmentedPlayer(
 
         val chunkSize = 1024 // ~21ms latency for responsive gain slider
         val samples = ShortArray(chunkSize)
+        val dcBlocker = AudioMath.DcBlocker(sampleRate)
         var reader: SegmentedPcmReader? = null
 
         try {
@@ -177,6 +178,7 @@ class SegmentedPlayer(
                 if (seekReq >= 0L) {
                     pendingSeekMs = -1L
                     reader.seekToMs(seekReq)
+                    dcBlocker.reset()
                     track.pause()
                     track.flush()
                     track.play()
@@ -187,6 +189,7 @@ class SegmentedPlayer(
                 val lEnd = loopEndMs
                 if (loopEnabled && lStart != null && lEnd != null && lEnd > lStart && posMs >= lEnd) {
                     reader.seekToMs(lStart)
+                    dcBlocker.reset()
                     continue
                 }
 
@@ -200,6 +203,7 @@ class SegmentedPlayer(
                 if (readCount <= 0) {
                     if (loopEnabled && lStart != null && lEnd != null && lEnd > lStart) {
                         reader.seekToMs(lStart)
+                        dcBlocker.reset()
                         continue
                     }
                     // Reached end of recording
@@ -207,7 +211,12 @@ class SegmentedPlayer(
                     break
                 }
 
-                AudioMath.applyGainAndLimitInPlace(samples, readCount, gain)
+                AudioMath.applyGainAndLimitInPlace(
+                    samples,
+                    readCount,
+                    gain,
+                    dcBlocker = if (gain > 1.001f) dcBlocker else null
+                )
                 track.write(samples, 0, readCount)
 
                 val now = System.currentTimeMillis()

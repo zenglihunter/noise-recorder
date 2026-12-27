@@ -6,7 +6,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 class AudioMathAndDebouncerTest {
 
@@ -20,22 +22,20 @@ class AudioMathAndDebouncerTest {
 
     @Test
     fun positiveDbConvertsAndClampsCalibrationAccurately() {
-        // Positive estimated mode: clamp(dBFS + 95 + cal, 25, 120), cal clamped [-20, +20]
         assertEquals(62f, AudioMath.toPositiveDb(-33f, 0f), 0.01f)
         assertEquals(72f, AudioMath.toPositiveDb(-33f, 10f), 0.01f)
         assertEquals(42f, AudioMath.toPositiveDb(-33f, -20f), 0.01f)
         assertEquals(25f, AudioMath.toPositiveDb(-90f, -10f), 0.01f)
-        // Out-of-range +30 clamps to +20 -> 0 + 95 + 20 = 115
         assertEquals(115f, AudioMath.toPositiveDb(0f, 30f), 0.01f)
     }
 
     @Test
     fun softLimiterPreventsClippingAt50xGain() {
-        // Very faint footstep (~ -50 dBFS = 104) scales linearly at 50x to ~5200 without distortion
+        // Very faint footstep (~ -50 dBFS = 104) scales cleanly linearly at 50x (~5200)
         val faint = AudioMath.applyGainAndLimit(104.toShort(), 50f)
         assertTrue("Expected ~5200, got $faint", faint in 5050..5350)
 
-        // Loud bang (10000) boosted 50x must never overflow or clip sharply at 32767
+        // Loud bang (10000) boosted 50x must stay smoothly soft-limited below 32767
         val loud = AudioMath.applyGainAndLimit(10000.toShort(), 50f)
         assertTrue("Expected soft-limited < 32767, got $loud", loud in 30000..32500)
 
@@ -44,8 +44,28 @@ class AudioMathAndDebouncerTest {
     }
 
     @Test
+    fun dcBlockerRemovesDcOffsetAndPreservesFootstepFrequency() {
+        val blocker = AudioMath.DcBlocker(48000)
+        var lastDc = 0f
+        // Feed constant 0.2 DC offset for 100ms
+        for (i in 0 until 4800) {
+            lastDc = blocker.process(0.2f)
+        }
+        assertTrue("Expected DC offset suppressed < 0.05, got $lastDc", abs(lastDc) < 0.05f)
+
+        // Feed 120 Hz footstep-range sine wave and verify amplitude stays preserved (> 0.9x)
+        blocker.reset()
+        var maxOut = 0f
+        for (i in 0 until 4800) {
+            val s = (0.1 * sin(2.0 * PI * 120.0 * i / 48000.0)).toFloat()
+            val y = blocker.process(s)
+            if (i > 2400 && abs(y) > maxOut) maxOut = abs(y)
+        }
+        assertTrue("Expected 120 Hz preserved (> 0.09), got $maxOut", maxOut > 0.09f)
+    }
+
+    @Test
     fun dynamicAutoScalingMakesFaintFootstepsProminent() {
-        // Simulate quiet bedroom floor (~0.001 = -60 dBFS) with faint footsteps (0.01 = -40 dBFS)
         val peaks = FloatArray(100) { i -> if (i in listOf(20, 50, 80)) 0.01f else 0.001f }
         val window = AudioMath.computeDynamicDbWindowFromPeaks(peaks)
         val floorH = AudioMath.normalizePeakForDisplay(0.001f, window)
@@ -56,9 +76,10 @@ class AudioMathAndDebouncerTest {
     }
 
     @Test
-    fun suggestPlaybackGainAdaptsToPeakLoudness() {
-        assertEquals(40f, AudioMath.suggestPlaybackGain(-48f), 0.01f)
-        assertEquals(20f, AudioMath.suggestPlaybackGain(-30f), 0.01f)
+    fun suggestPlaybackGainTargetsCleanHeadroom() {
+        assertEquals(50f, AudioMath.suggestPlaybackGain(-48f), 0.01f)
+        assertEquals(12f, AudioMath.suggestPlaybackGain(-24f), 0.01f)
+        assertEquals(10f, AudioMath.suggestPlaybackGain(-22f), 0.01f)
         assertEquals(1f, AudioMath.suggestPlaybackGain(-3f), 0.01f)
     }
 

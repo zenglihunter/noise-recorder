@@ -139,13 +139,13 @@ fun RecordScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "估算值 · 未校准",
+                        text = "参考分贝",
                         fontSize = 11.sp,
-                        color = c.orangeFg,
+                        color = c.textSecondary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(c.orangeBg)
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .background(c.surfaceAlt)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
 
@@ -262,7 +262,7 @@ fun RecordScreen(
                 onClick = { if (isRecording) onStopRecording() else onStartRecording() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp),
+                    .height(56.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isRecording) c.coralDark else c.coral,

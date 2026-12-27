@@ -182,8 +182,9 @@ fun HelpDiagnosticsSheet(
                     modifier = Modifier.height(28.dp)
                 )
                 Text(
-                    text = "应用全程以正分贝估算值显示（仅供参考，未做声级计校准），不影响实际录音文件与触发门限。",
+                    text = "为什么显示「参考分贝」？手机麦克风未经专业声级计校准，数值为参考估算，同一台手机下对比噪音大小起伏很准确。",
                     fontSize = 11.sp,
+                    lineHeight = 16.sp,
                     color = c.textMuted
                 )
             }

@@ -1,9 +1,9 @@
 package com.noiserecorder.app.model
 
 enum class AudioSourcePreference(val label: String, val shortDesc: String) {
-    AUTO_UNPROCESSED("纯净优先 (UNPROCESSED)", "减少系统降噪吃掉微弱脚步声，默认推荐"),
-    HIGH_SENSITIVITY_MIC("高灵敏度 (MIC)", "硬件前置增益通常更大，录得更响"),
-    VOICE_RECOGNITION("语音识别 (VOICE_RECOGNITION)", "平衡响度与原始性，适合部分机型")
+    VOICE_RECOGNITION("清晰平衡 (VOICE_RECOGNITION)", "默认推荐：声音更清楚响亮、底噪更低，且尽量关闭系统降噪"),
+    HIGH_SENSITIVITY_MIC("系统同款高响度 (MIC)", "接近系统录音机清晰度与音量，部分机型可能轻微降噪"),
+    AUTO_UNPROCESSED("原始未处理 (UNPROCESSED)", "最原始信号但自带音量很低，高倍数放大时底噪较明显")
 }
 
 enum class RecordingState {

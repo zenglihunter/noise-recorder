@@ -67,6 +67,7 @@ object AudioExporter {
             reader.seekToSample(startSample)
             val chunk = ShortArray(4096)
             val byteBuf = ByteArray(chunk.size * 2)
+            val dcBlocker = AudioMath.DcBlocker(sampleRate)
 
             BufferedOutputStream(FileOutputStream(outFile, false), 16384).use { bos ->
                 bos.write(WavHeader.buildHeader(sampleRate, 0L))
@@ -80,7 +81,7 @@ object AudioExporter {
                     if (read <= 0) break
 
                     if (!isRawExport && effectiveGain > 1.001f) {
-                        AudioMath.applyGainAndLimitInPlace(chunk, read, effectiveGain)
+                        AudioMath.applyGainAndLimitInPlace(chunk, read, effectiveGain, dcBlocker)
                     }
 
                     var bi = 0

@@ -21,7 +21,7 @@ object AudioMath {
 
     const val MIN_GAIN = 1f
     const val MAX_GAIN = 50f
-    const val DEFAULT_PLAYBACK_GAIN = 10f
+    const val DEFAULT_PLAYBACK_GAIN = 8f
 
     const val MIN_THRESHOLD_DBFS = -65f
     const val MAX_THRESHOLD_DBFS = -3f
@@ -31,6 +31,32 @@ object AudioMath {
         val minDbfs: Float,
         val maxDbfs: Float
     )
+
+    /**
+     * Transparent 1st-order DC-blocking / sub-30Hz rumble filter for playback & export ONLY.
+     * Raw saved WAV files are never modified.
+     * Removing DC voltage offset and sub-audible drift prevents multiplying DC into the limiter
+     * at high gain (which causes muddiness, fuzziness, and pumping).
+     */
+    class DcBlocker(sampleRate: Int = 48000) {
+        private val r: Double = (1.0 - (2.0 * Math.PI * 28.0) / sampleRate.coerceIn(8000, 96000))
+            .coerceIn(0.985, 0.998)
+        private var prevX = 0.0
+        private var prevY = 0.0
+
+        fun process(normalizedSample: Float): Float {
+            val x = normalizedSample.toDouble()
+            val y = x - prevX + r * prevY
+            prevX = x
+            prevY = y
+            return y.toFloat()
+        }
+
+        fun reset() {
+            prevX = 0.0
+            prevY = 0.0
+        }
+    }
 
     /**
      * Compute peak amplitude in [0..32768] over a PCM 16-bit buffer slice.
@@ -58,7 +84,6 @@ object AudioMath {
     /**
      * Converts internal dBFS to consumer-friendly positive estimated dB:
      * clamp(dBFS + 95 + calibrationOffset, 25, 120).
-     * Negative dBFS is never shown in the UI.
      */
     fun toPositiveDb(dbfs: Float, calibrationOffset: Float = 0f): Float {
         val clamped = dbfs.coerceIn(MIN_DBFS, MAX_DBFS)
@@ -76,8 +101,7 @@ object AudioMath {
 
     /**
      * Computes an auto-scaled dBFS window [minDbfs, maxDbfs] from a peak envelope array [0..1]
-     * so faint upstairs footsteps rise boldly above the quiet bedroom noise floor
-     * in both the app waveform and exported MP4 videos.
+     * so faint upstairs footsteps rise boldly above the quiet bedroom noise floor.
      */
     fun computeDynamicDbWindowFromPeaks(peaks: FloatArray): DynamicDbWindow {
         if (peaks.isEmpty()) return DynamicDbWindow(-68f, -24f)
@@ -88,17 +112,12 @@ object AudioMath {
         val floorIdx = (dbs.size * 0.12f).toInt().coerceIn(0, dbs.lastIndex)
         val ceilIdx = (dbs.size * 0.995f).toInt().coerceIn(floorIdx, dbs.lastIndex)
         val floorDb = dbs[floorIdx].coerceIn(-80f, -15f)
-        // Enforce at least 18 dB dynamic span so pure room silence stays calm near baseline
         val rawPeakDb = max(dbs.last(), dbs[ceilIdx])
         val minDisplay = (floorDb - 2.5f).coerceAtLeast(-84f)
         val maxDisplay = max(rawPeakDb + 2f, minDisplay + 18f).coerceAtMost(0f)
         return DynamicDbWindow(minDbfs = minDisplay, maxDbfs = maxDisplay)
     }
 
-    /**
-     * Computes an auto-scaled dBFS window for the live rolling loudness curve,
-     * keeping the orange threshold line cleanly visible while magnifying quiet spikes.
-     */
     fun computeDynamicRollingWindow(dbfsValues: List<Float>, thresholdDbfs: Float): DynamicDbWindow {
         if (dbfsValues.isEmpty()) {
             val minD = (thresholdDbfs - 22f).coerceAtLeast(-78f)
@@ -113,10 +132,6 @@ object AudioMath {
         return DynamicDbWindow(minDisplay, maxDisplay)
     }
 
-    /**
-     * Maps a linear peak [0..1] into a dramatic visual height [0.05..1.0] inside [window]
-     * using dB-domain normalization plus subtle contrast curve so quiet spikes pop clearly.
-     */
     fun normalizePeakForDisplay(linearPeak: Float, window: DynamicDbWindow): Float {
         val db = peakToDbfs((linearPeak.coerceIn(0f, 1f) * 32767f).roundToInt())
         val span = (window.maxDbfs - window.minDbfs).coerceAtLeast(1f)
@@ -126,31 +141,27 @@ object AudioMath {
     }
 
     /**
-     * Suggests an ideal initial playback amplification factor based on recording peak loudness.
+     * Exact peak-targeted recommended gain: targets loudest spike at ~0.78 (-2.1 dBFS)
+     * so playback sounds loud AND crystal clear without over-compressing into the soft limiter.
      */
     fun suggestPlaybackGain(peakDbfs: Float): Float {
-        return when {
-            peakDbfs <= -45f -> 40f
-            peakDbfs <= -36f -> 30f
-            peakDbfs <= -28f -> 20f
-            peakDbfs <= -20f -> 12f
-            peakDbfs <= -12f -> 6f
-            peakDbfs <= -6f -> 3f
-            else -> 1f
-        }.coerceIn(MIN_GAIN, MAX_GAIN)
+        if (peakDbfs <= MIN_DBFS + 1f) return DEFAULT_PLAYBACK_GAIN
+        val peakLinear = 10.0.pow(peakDbfs.toDouble() / 20.0).toFloat().coerceAtLeast(0.001f)
+        val ideal = (0.78f / peakLinear)
+        return ideal.roundToInt().toFloat().coerceIn(MIN_GAIN, MAX_GAIN)
     }
 
     /**
-     * Soft limiter after linear gain amplification (supports up to 50x cleanly).
-     * Linear below 0.72 so amplified faint footsteps stay faithful;
-     * smooth C1-continuous tanh knee above 0.72 capped below 0.99 to prevent harsh clipping.
+     * High-headroom soft limiter after linear gain amplification (supports up to 50x cleanly).
+     * Linear up to 0.82 so normal boosted audio stays 100% transparent & un-squashed;
+     * smooth tanh knee above 0.82 capped below 0.99 to prevent harsh clipping.
      */
     fun softLimit(boostedNormalized: Float): Float {
         val absVal = abs(boostedNormalized)
-        if (absVal <= 0.72f) return boostedNormalized
+        if (absVal <= 0.82f) return boostedNormalized
         val sign = if (boostedNormalized >= 0f) 1f else -1f
-        val excess = (absVal - 0.72f) / 0.27f
-        return sign * (0.72f + 0.27f * tanh(excess.toDouble()).toFloat())
+        val excess = (absVal - 0.82f) / 0.17f
+        return sign * (0.82f + 0.17f * tanh(excess.toDouble()).toFloat())
     }
 
     fun applyGainAndLimit(sample: Short, gain: Float): Short {
@@ -164,11 +175,21 @@ object AudioMath {
         return (limited * 32767f).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 
-    fun applyGainAndLimitInPlace(samples: ShortArray, count: Int, gain: Float) {
+    fun applyGainAndLimitInPlace(
+        samples: ShortArray,
+        count: Int,
+        gain: Float,
+        dcBlocker: DcBlocker? = null
+    ) {
         val safeGain = gain.coerceIn(MIN_GAIN, MAX_GAIN)
-        if (safeGain <= 1.001f) return
+        if (safeGain <= 1.001f && dcBlocker == null) return
         for (i in 0 until count) {
-            samples[i] = applyGainAndLimit(samples[i], safeGain)
+            val raw = samples[i] / 32768f
+            val clean = dcBlocker?.process(raw) ?: raw
+            val limited = if (safeGain <= 1.001f) clean else softLimit(clean * safeGain)
+            samples[i] = (limited * 32767f).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
     }
 

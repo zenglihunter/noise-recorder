@@ -90,12 +90,9 @@ fun PlaybackScreen(
     val recordingDir = remember(meta.id) { repository.getRecordingDir(meta.id) }
     val suggestedGain = remember(meta.id, meta.peakDbfs) { AudioMath.suggestPlaybackGain(meta.peakDbfs) }
 
-    // Use max of user's last setting / default 10x, capped cleanly to 50x
-    val startGain = remember(meta.id) {
-        if (initialGain > 1.5f) initialGain else suggestedGain
-    }
+    // Auto-select peak-targeted clean gain for this recording so sound stays loud yet crisp
     val player = remember(meta.id) {
-        SegmentedPlayer(recordingDir, meta, startGain)
+        SegmentedPlayer(recordingDir, meta, suggestedGain)
     }
     val playerState by player.state.collectAsState()
 
@@ -516,7 +513,7 @@ fun PlaybackScreen(
                 else -> ""
             }
             Text(
-                text = "峰值 ${AudioMath.formatDbWithUnit(meta.peakDbfs, calibrationOffset)}(估算) · 时长 ${AudioMath.formatDuration(meta.durationMs)} · " +
+                text = "峰值 ${AudioMath.formatDbWithUnit(meta.peakDbfs, calibrationOffset)}(参考) · 时长 ${AudioMath.formatDuration(meta.durationMs)} · " +
                     "大小 ${AudioMath.formatFileSize(meta.totalBytes)} · ${meta.audioSourceName} ${meta.sampleRate / 1000}kHz$statusLabel · 事件 ${meta.eventCount} 次",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,

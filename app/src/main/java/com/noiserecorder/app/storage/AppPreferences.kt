@@ -14,9 +14,9 @@ class AppPreferences(context: Context) {
 
     var audioSourcePreference: AudioSourcePreference
         get() {
-            val raw = prefs.getString("audio_source_pref", AudioSourcePreference.AUTO_UNPROCESSED.name)
+            val raw = prefs.getString("audio_source_pref", AudioSourcePreference.VOICE_RECOGNITION.name)
             return runCatching { AudioSourcePreference.valueOf(raw ?: "") }
-                .getOrDefault(AudioSourcePreference.AUTO_UNPROCESSED)
+                .getOrDefault(AudioSourcePreference.VOICE_RECOGNITION)
         }
         set(value) = prefs.edit().putString("audio_source_pref", value.name).apply()
 

@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -27,11 +26,12 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Generates a 1280x720 (16:9) H.264 + AAC MP4 waveform video with:
- * - Dynamic dB-domain auto-scaled waveform bars + smooth peak envelope curve (faint footsteps pop clearly!)
+ * Generates a clean consumer-friendly 1280x720 (16:9) H.264 + AAC (192 kbps) MP4 video:
+ * - Dynamic dB-domain auto-scaled waveform bars + smooth peak envelope curve
  * - Matches active Light (default) or Dark theme
- * - Positive estimated dB only
- * - Burned-in recording start time, advancing live wall-clock time, progress/duration, threshold line, and event triangles
+ * - Clean layout: NO threshold line/label and NO amplification multiplier shown
+ * - Dedicated left Y-axis margin so event markers never collide with dB labels
+ * - Burned-in recording start time, advancing live wall-clock time, progress/duration, and reference dB
  */
 object WaveformVideoExporter {
 
@@ -39,7 +39,7 @@ object WaveformVideoExporter {
     private const val HEIGHT = 720
     private const val FPS = 20
     private const val VIDEO_BITRATE = 1_800_000
-    private const val AUDIO_BITRATE = 128_000
+    private const val AUDIO_BITRATE = 192_000
     private const val I_FRAME_INTERVAL = 1
     private const val TIMEOUT_US = 10_000L
 
@@ -77,14 +77,12 @@ object WaveformVideoExporter {
         val totalAudioSamples = (endSample - startSample).coerceAtLeast(1L)
         val totalFrames = max(2, ceil(clipDurationMs / 1000.0 * FPS).toInt())
 
-        // Preload downsampled peaks and compute clip's dynamic dB auto-scale window
         val waveformColumns = 960
         val peaks = repository.loadWaveformPeaks(meta, waveformColumns, safeStart, safeEnd)
         val dynamicWindow = AudioMath.computeDynamicDbWindowFromPeaks(peaks)
         val clipEvents = meta.events.filter { it.offsetMs in safeStart..safeEnd }
 
-        // Precompute bar heights once for super fast crisp frame rendering
-        val barCount = 220
+        val barCount = 210
         val barNormHeights = FloatArray(barCount) { i ->
             val pStart = (i * peaks.size) / barCount
             val pEnd = max(pStart + 1, ((i + 1) * peaks.size) / barCount).coerceAtMost(peaks.size)
@@ -95,7 +93,6 @@ object WaveformVideoExporter {
             AudioMath.normalizePeakForDisplay(maxP, dynamicWindow)
         }
 
-        // Setup H.264 video encoder
         val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
@@ -107,7 +104,6 @@ object WaveformVideoExporter {
         val inputSurface = videoEncoder.createInputSurface()
         videoEncoder.start()
 
-        // Setup AAC-LC audio encoder
         val audioFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
@@ -124,6 +120,7 @@ object WaveformVideoExporter {
         val paints = VideoPaints(darkTheme)
         val recordingDir = repository.getRecordingDir(meta.id)
         val reader = SegmentedPcmReader(recordingDir, meta)
+        val dcBlocker = AudioMath.DcBlocker(sampleRate)
 
         var muxerStarted = false
         var muxerStopped = false
@@ -247,8 +244,6 @@ object WaveformVideoExporter {
                         barNormHeights = barNormHeights,
                         dynamicWindow = dynamicWindow,
                         events = clipEvents,
-                        thresholdDbfs = meta.thresholdDbfs,
-                        gain = gain,
                         localDbfs = localDbfs,
                         calibrationOffset = calibrationOffset
                     )
@@ -294,7 +289,13 @@ object WaveformVideoExporter {
                         break
                     }
 
-                    AudioMath.applyGainAndLimitInPlace(pcmChunk, read, gain)
+                    // Transparent 28Hz DC-blocker + high-headroom soft limiter for crystal-clear audio
+                    AudioMath.applyGainAndLimitInPlace(
+                        pcmChunk,
+                        read,
+                        gain,
+                        dcBlocker = if (gain > 1.001f) dcBlocker else null
+                    )
                     for (i in 0 until read) {
                         val v = pcmChunk[i].toInt()
                         inBuf.put((v and 0xFF).toByte())
@@ -369,8 +370,6 @@ object WaveformVideoExporter {
         barNormHeights: FloatArray,
         dynamicWindow: AudioMath.DynamicDbWindow,
         events: List<NoiseEvent>,
-        thresholdDbfs: Float,
-        gain: Float,
         localDbfs: Float,
         calibrationOffset: Float
     ) {
@@ -382,20 +381,22 @@ object WaveformVideoExporter {
         val waveTop = 144f
         val waveBottom = 572f
         val waveRect = RectF(waveLeft, waveTop, waveRight, waveBottom)
-        val waveWidth = waveRight - waveLeft
         val waveHeight = waveBottom - waveTop
         val waveCenterY = (waveTop + waveBottom) / 2f
+
+        // Dedicated left axis gutter so dB labels never collide with waveform or orange triangles
+        val axisGutterW = 86f
+        val barStartOffset = waveLeft + axisGutterW
+        val barEndOffset = waveRight - 24f
+        val barAreaW = barEndOffset - barStartOffset
 
         // Header card
         canvas.drawRoundRect(RectF(padX, 34f, WIDTH - padX, 118f), 20f, 20f, paints.cardBg)
         canvas.drawRoundRect(RectF(padX, 34f, WIDTH - padX, 118f), 20f, 20f, paints.waveBorder)
 
-        // Top-left burned-in fixed recording start timestamp
+        // Top-left burned-in fixed recording start timestamp + clean neutral subtitle (NO gain multiplier!)
         canvas.drawText(fixedStartLabel, padX + 26f, 70f, paints.titleText)
-
-        // Subtitle badge
-        val gainText = if (gain <= 1.05f) "原始音量 1×" else "声音放大 ${gain.roundToInt()}×（软限幅）"
-        canvas.drawText("$gainText · 曲线动态增强 · 分贝为估算值", padX + 26f, 101f, paints.subtitleText)
+        canvas.drawText("现场声音波动记录 · 分贝为参考值", padX + 26f, 101f, paints.subtitleText)
 
         // Top-right advancing live wall-clock time
         val liveClockText = "当前时刻 ${AudioMath.formatClock(currentEpochMs)}"
@@ -406,29 +407,29 @@ object WaveformVideoExporter {
         canvas.drawRoundRect(waveRect, 20f, 20f, paints.waveBg)
         canvas.drawRoundRect(waveRect, 20f, 20f, paints.waveBorder)
 
-        // Subtle horizontal grid lines
+        // Horizontal grid lines inside plot area only
         for (i in 1..3) {
             val gy = waveTop + waveHeight * i / 4f
-            canvas.drawLine(waveLeft + 2f, gy, waveRight - 2f, gy, paints.gridLine)
+            canvas.drawLine(barStartOffset, gy, barEndOffset, gy, paints.gridLine)
         }
 
-        // Dynamic dB axis ticks inside left edge
-        val span = (dynamicWindow.maxDbfs - dynamicWindow.minDbfs).coerceAtLeast(1f)
+        // Y-axis reference dB labels inside dedicated left gutter (no overlap with event triangles!)
         val topAxisText = AudioMath.formatDbWithUnit(dynamicWindow.maxDbfs, calibrationOffset)
         val botAxisText = AudioMath.formatDbWithUnit(dynamicWindow.minDbfs, calibrationOffset)
-        canvas.drawText(topAxisText, waveLeft + 16f, waveTop + 28f, paints.axisText)
-        canvas.drawText(botAxisText, waveLeft + 16f, waveBottom - 14f, paints.axisText)
+        val midDbfs = (dynamicWindow.maxDbfs + dynamicWindow.minDbfs) / 2f
+        val midAxisText = AudioMath.formatDbWithUnit(midDbfs, calibrationOffset)
+        canvas.drawText(topAxisText, waveLeft + 18f, waveTop + 44f, paints.axisText)
+        canvas.drawText(midAxisText, waveLeft + 18f, waveCenterY + 6f, paints.axisText)
+        canvas.drawText(botAxisText, waveLeft + 18f, waveBottom - 26f, paints.axisText)
 
-        val playheadX = waveLeft + 16f + (waveWidth - 32f) * progressRatio.coerceIn(0f, 1f)
-        val barStartOffset = waveLeft + 16f
-        val barAreaW = waveWidth - 32f
+        val playheadX = barStartOffset + barAreaW * progressRatio.coerceIn(0f, 1f)
         val stepX = barAreaW / barNormHeights.size
-        val halfMaxH = waveHeight * 0.41f
+        val halfMaxH = waveHeight * 0.40f
 
         val playedEnvPath = Path()
         val fullEnvPath = Path()
 
-        // Draw dynamic auto-scaled symmetric waveform bars + bold peak envelope line
+        // Dynamic auto-scaled symmetric waveform bars + peak envelope curve (NO threshold line!)
         for (i in barNormHeights.indices) {
             val normH = barNormHeights[i]
             val halfH = max(3f, normH * halfMaxH)
@@ -447,26 +448,13 @@ object WaveformVideoExporter {
                 }
             }
         }
-        // Subtle full envelope + vivid played envelope curve
+
         canvas.drawPath(fullEnvPath, paints.envelopeUnplayed)
         if (progressRatio > 0.01f) {
             canvas.drawPath(playedEnvPath, paints.envelopePlayed)
         }
 
-        // Orange dashed threshold line mapped to the same dynamic window
-        val thrLinear = ((thresholdDbfs - dynamicWindow.minDbfs) / span).coerceIn(0.08f, 0.94f)
-        val thrY = waveCenterY - thrLinear * halfMaxH
-        canvas.drawLine(waveLeft + 10f, thrY, waveRight - 10f, thrY, paints.thresholdLine)
-        val thrLabel = "门限 ${AudioMath.formatDbWithUnit(thresholdDbfs, calibrationOffset)}"
-        val thrW = paints.thresholdText.measureText(thrLabel)
-        canvas.drawText(
-            thrLabel,
-            waveRight - 18f - thrW,
-            (thrY - 8f).coerceAtLeast(waveTop + 26f),
-            paints.thresholdText
-        )
-
-        // Orange triangle event markers across top edge
+        // Clean orange triangle event markers across top edge (inside bar area, well clear of axis labels)
         val clipSpan = (safeEndMs - safeStartMs).coerceAtLeast(1L).toFloat()
         for (ev in events) {
             val ratio = ((ev.offsetMs - safeStartMs) / clipSpan).coerceIn(0f, 1f)
@@ -481,20 +469,21 @@ object WaveformVideoExporter {
         }
 
         // Crisp advancing playhead line
-        canvas.drawLine(playheadX, waveTop, playheadX, waveBottom, paints.playheadLine)
-        canvas.drawCircle(playheadX, waveTop, 7f, paints.playheadCap)
-        canvas.drawCircle(playheadX, waveBottom, 7f, paints.playheadCap)
+        canvas.drawLine(playheadX, waveTop + 4f, playheadX, waveBottom - 4f, paints.playheadLine)
+        canvas.drawCircle(playheadX, waveTop + 4f, 7f, paints.playheadCap)
+        canvas.drawCircle(playheadX, waveBottom - 4f, 7f, paints.playheadCap)
 
-        // Bottom progress bar + elapsed / total + live positive dB
+        // Bottom progress bar synced to full card width
         val barTop = 608f
         val barBottom = 618f
+        val progressFillX = padX + (WIDTH - padX * 2f) * progressRatio.coerceIn(0f, 1f)
         canvas.drawRoundRect(RectF(padX, barTop, WIDTH - padX, barBottom), 5f, 5f, paints.progressTrack)
-        canvas.drawRoundRect(RectF(padX, barTop, max(padX + 10f, playheadX), barBottom), 5f, 5f, paints.progressFill)
+        canvas.drawRoundRect(RectF(padX, barTop, max(padX + 10f, progressFillX), barBottom), 5f, 5f, paints.progressFill)
 
         val durLabel = "已播放 ${AudioMath.formatDuration(elapsedInClipMs)} / ${AudioMath.formatDuration(clipDurationMs)}"
         canvas.drawText(durLabel, padX, 668f, paints.footerText)
 
-        val dbText = "当前音量 ${AudioMath.formatDbWithUnit(localDbfs, calibrationOffset)}"
+        val dbText = "参考音量 ${AudioMath.formatDbWithUnit(localDbfs, calibrationOffset)}"
         val dbWidth = paints.footerAccentText.measureText(dbText)
         canvas.drawText(dbText, WIDTH - padX - dbWidth, 668f, paints.footerAccentText)
 
@@ -542,16 +531,6 @@ object WaveformVideoExporter {
             style = Paint.Style.STROKE
             strokeWidth = 2.6f
             strokeJoin = Paint.Join.ROUND
-        }
-        val thresholdLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.parseColor("#F59E0B") else Color.parseColor("#D97706")
-            strokeWidth = 2.2f
-            pathEffect = DashPathEffect(floatArrayOf(12f, 8f), 0f)
-        }
-        val thresholdText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.parseColor("#FBBF24") else Color.parseColor("#C2410C")
-            textSize = 20f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val axisText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dark) Color.parseColor("#6B7280") else Color.parseColor("#8A94A3")
