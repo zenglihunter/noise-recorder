@@ -163,4 +163,17 @@ class AudioMathAndDebouncerTest {
         val outPeak = AudioMath.computePeakAmplitude(loud, loud.size)
         assertTrue("Expected soft-limited < 32767, got $outPeak", outPeak in 1000..32760)
     }
+
+    @Test
+    fun computeRmsDbfsHandlesSilenceAndSineAccurately() {
+        val silence = ShortArray(1024) { 0 }
+        assertEquals(-90f, AudioMath.computeRmsDbfs(silence, silence.size), 0.01f)
+
+        // Full-scale sine has RMS = 1/sqrt(2) -> ~ -3.01 dBFS
+        val sine = ShortArray(4800) { i ->
+            (32767.0 * sin(2.0 * PI * 1000.0 * i / 48000.0)).toInt().toShort()
+        }
+        val rmsDb = AudioMath.computeRmsDbfs(sine, sine.size)
+        assertTrue("Expected ~ -3.01 dBFS, got $rmsDb", abs(rmsDb - (-3.01f)) < 0.2f)
+    }
 }

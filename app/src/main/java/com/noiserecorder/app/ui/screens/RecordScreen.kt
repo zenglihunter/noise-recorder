@@ -218,7 +218,7 @@ fun RecordScreen(
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = "峰值 ${if (hasPeak) AudioMath.formatDbOneDecimalWithUnit(sessionMaxDbfs, calibrationOffset) else "--"}",
+                                text = "峰值 ${if (hasPeak) AudioMath.formatDbWithUnit(sessionMaxDbfs, calibrationOffset) else "--"}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = c.mintBright
@@ -379,7 +379,7 @@ fun RecordScreen(
                         Text("平均", fontSize = 11.sp, color = c.textMuted)
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                text = if (hasAvg) AudioMath.formatDbOneDecimal(sessionAvgDbfs, calibrationOffset) else "--.-",
+                                text = if (hasAvg) AudioMath.formatDbNumber(sessionAvgDbfs, calibrationOffset) else "--",
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
@@ -398,7 +398,7 @@ fun RecordScreen(
                         Text("最高", fontSize = 11.sp, color = c.textMuted)
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                text = if (hasPeak) AudioMath.formatDbOneDecimal(sessionMaxDbfs, calibrationOffset) else "--.-",
+                                text = if (hasPeak) AudioMath.formatDbNumber(sessionMaxDbfs, calibrationOffset) else "--",
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
@@ -688,7 +688,7 @@ fun EventRow(
             )
         }
         Text(
-            text = "峰值 ${AudioMath.formatDbOneDecimalWithUnit(event.peakDbfs, calibrationOffset)}",
+            text = "峰值 ${AudioMath.formatDbWithUnit(event.peakDbfs, calibrationOffset)}",
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = c.textSecondary

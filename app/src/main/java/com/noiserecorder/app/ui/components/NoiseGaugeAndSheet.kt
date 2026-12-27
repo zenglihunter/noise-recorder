@@ -69,7 +69,7 @@ fun NoiseGaugeDial(
     val targetDb = if (hasReading) displayDb.coerceIn(0f, 100f) else 0f
     val animatedDb by animateFloatAsState(
         targetValue = targetDb,
-        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
         label = "gaugeNeedleDb"
     )
 
@@ -228,14 +228,14 @@ fun NoiseGaugeDial(
                 drawCircle(color = if (hasReading) c.coral else c.textMuted, radius = 4.5.dp.toPx(), center = Offset(cx, cy))
             }
 
-            // Big 1-decimal dB readout nested cleanly under the pivot
+            // Big clean integer dB readout nested under the pivot
             Row(
                 verticalAlignment = Alignment.Bottom,
                 modifier = Modifier.padding(bottom = 0.dp)
             ) {
                 Text(
-                    text = if (hasReading) String.format(java.util.Locale.US, "%.1f", displayDb) else "--.-",
-                    fontSize = 42.sp,
+                    text = if (hasReading) kotlin.math.round(displayDb).toInt().toString() else "--",
+                    fontSize = 44.sp,
                     fontWeight = FontWeight.Bold,
                     color = c.textPrimary,
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),

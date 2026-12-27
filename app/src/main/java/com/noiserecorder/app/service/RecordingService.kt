@@ -62,7 +62,8 @@ class RecordingService : Service() {
         private const val ROLLING_BUCKET_MS = 150L
         private const val STORAGE_CHECK_INTERVAL_MS = 5000L
         private const val META_SAVE_INTERVAL_MS = 4000L
-        private const val UI_UPDATE_INTERVAL_MS = 60L
+        private const val UI_UPDATE_INTERVAL_MS = 150L
+        private const val NUMBER_UPDATE_INTERVAL_MS = 500L
         private const val NOTIF_UPDATE_INTERVAL_MS = 1000L
         private const val WAKE_LOCK_TIMEOUT_MS = 12L * 60L * 60L * 1000L
 
@@ -381,6 +382,7 @@ class RecordingService : Service() {
             val monitorDcBlocker = AudioMath.DcBlocker(sampleRate)
 
             var lastUiUpdateMs = 0L
+            var lastNumberUpdateMs = 0L
             var lastNotifUpdateMs = 0L
             var lastMetaSaveMs = 0L
             var lastStorageCheckMs = System.currentTimeMillis()
@@ -388,7 +390,9 @@ class RecordingService : Service() {
 
             var bucketPeakDbfs = AudioMath.MIN_DBFS
             var bucketStartWallMs = startEpochMs
-            var currentDbfs = AudioMath.MIN_DBFS
+            var smoothedRmsDbfs = AudioMath.MIN_DBFS
+            var displayedRmsDbfs = AudioMath.MIN_DBFS
+            var firstMeterSample = true
 
             while (!stopRequested.get()) {
                 val nowWallMs = System.currentTimeMillis()
@@ -456,28 +460,41 @@ class RecordingService : Service() {
                 // Write untouched raw PCM FIRST (gain never touches saved file!)
                 writer.writeSamples(rawSamples, readCount, chunkEpochMs)
 
-                // Compute peak dBFS
+                // Peak for curve spikes, max & events; RMS for calm meter number & session average
                 val peak16 = AudioMath.computePeakAmplitude(rawSamples, readCount)
-                currentDbfs = AudioMath.peakToDbfs(peak16)
-                if (currentDbfs > sessionPeakDbfs) {
-                    sessionPeakDbfs = currentDbfs
+                val instantPeakDbfs = AudioMath.peakToDbfs(peak16)
+                val instantRmsDbfs = AudioMath.computeRmsDbfs(rawSamples, readCount)
+
+                smoothedRmsDbfs = when {
+                    firstMeterSample -> instantRmsDbfs
+                    instantRmsDbfs >= smoothedRmsDbfs -> smoothedRmsDbfs * 0.45f + instantRmsDbfs * 0.55f
+                    else -> smoothedRmsDbfs * 0.90f + instantRmsDbfs * 0.10f
                 }
-                if (currentDbfs > AudioMath.MIN_DBFS + 0.5f) {
+                if (firstMeterSample || chunkEpochMs - lastNumberUpdateMs >= NUMBER_UPDATE_INTERVAL_MS) {
+                    displayedRmsDbfs = smoothedRmsDbfs
+                    lastNumberUpdateMs = chunkEpochMs
+                }
+                firstMeterSample = false
+
+                if (instantPeakDbfs > sessionPeakDbfs) {
+                    sessionPeakDbfs = instantPeakDbfs
+                }
+                if (instantRmsDbfs > AudioMath.MIN_DBFS + 0.5f) {
                     synchronized(rollingLock) {
-                        sessionSumDbfs += currentDbfs.toDouble()
+                        sessionSumDbfs += instantRmsDbfs.toDouble()
                         sessionSampleCount++
                         sessionAvgDbfs = (sessionSumDbfs / sessionSampleCount.toDouble()).toFloat()
                     }
                 }
-                if (currentDbfs > bucketPeakDbfs) {
-                    bucketPeakDbfs = currentDbfs
+                if (instantPeakDbfs > bucketPeakDbfs) {
+                    bucketPeakDbfs = instantPeakDbfs
                 }
 
-                // Trigger/merge debounced event strictly in dBFS
+                // Trigger/merge debounced event strictly on peak dBFS
                 debouncer.onSamplePeak(
                     offsetMs = offsetBeforeMs,
                     epochMs = chunkEpochMs,
-                    peakDbfs = currentDbfs,
+                    peakDbfs = instantPeakDbfs,
                     thresholdDbfs = thresholdDbfs
                 )
 
@@ -515,7 +532,7 @@ class RecordingService : Service() {
                     monitorTrack = null
                 }
 
-                // Throttled UI state emission (~16 Hz for snappy meter & rolling graph)
+                // Throttled UI state emission (~150 ms for curve; big meter number itself updates every 500 ms)
                 if (chunkEpochMs - lastUiUpdateMs >= UI_UPDATE_INTERVAL_MS) {
                     lastUiUpdateMs = chunkEpochMs
                     val rollingSnapshot = synchronized(rollingLock) { rollingPoints.toList() }
@@ -523,13 +540,13 @@ class RecordingService : Service() {
                     val elapsedMs = writer.getDurationMs()
                     val curPeak = sessionPeakDbfs
                     val curAvg = sessionAvgDbfs
-                    val curDb = currentDbfs
+                    val curDisplay = displayedRmsDbfs
                     app.updateLiveSnapshot {
                         it.copy(
                             state = RecordingState.RECORDING,
                             activeRecordingId = recordingId,
                             elapsedMs = elapsedMs,
-                            currentDbfs = curDb,
+                            currentDbfs = curDisplay,
                             sessionPeakDbfs = curPeak,
                             recordingAvgDbfs = curAvg,
                             hasLiveReading = true,

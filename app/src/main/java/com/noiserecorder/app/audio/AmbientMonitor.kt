@@ -36,7 +36,8 @@ class AmbientMonitor(
     companion object {
         private const val ROLLING_WINDOW_MS = 130_000L // Retain >= 2 min for instant window switching
         private const val ROLLING_BUCKET_MS = 150L
-        private const val UI_EMIT_INTERVAL_MS = 65L
+        private const val UI_EMIT_INTERVAL_MS = 150L
+        private const val NUMBER_UPDATE_INTERVAL_MS = 500L
     }
 
     fun start(preference: AudioSourcePreference) {
@@ -83,11 +84,13 @@ class AmbientMonitor(
             val rolling = ArrayDeque<RollingPoint>()
             var sessionStartMs = System.currentTimeMillis()
             var lastEmitMs = 0L
+            var lastNumberUpdateMs = 0L
             var bucketStartMs = sessionStartMs
             var bucketPeak = AudioMath.MIN_DBFS
-            var smoothedDbfs = AudioMath.MIN_DBFS
+            var smoothedRmsDbfs = AudioMath.MIN_DBFS
+            var displayedRmsDbfs = AudioMath.MIN_DBFS
             var sessionMaxDbfs = AudioMath.MIN_DBFS
-            var sessionSumDbfs = 0.0
+            var sessionSumRmsDbfs = 0.0
             var sessionSampleCount = 0L
             var firstSample = true
 
@@ -106,30 +109,37 @@ class AmbientMonitor(
                     bucketStartMs = now
                     bucketPeak = AudioMath.MIN_DBFS
                     sessionMaxDbfs = AudioMath.MIN_DBFS
-                    sessionSumDbfs = 0.0
+                    sessionSumRmsDbfs = 0.0
                     sessionSampleCount = 0L
                     lastEmitMs = 0L
+                    lastNumberUpdateMs = 0L
                 }
 
+                // Peak for curve spikes & session max; RMS for calm meter number & session average
                 val peak16 = AudioMath.computePeakAmplitude(buffer, read)
-                val instantDbfs = AudioMath.peakToDbfs(peak16)
+                val instantPeakDbfs = AudioMath.peakToDbfs(peak16)
+                val instantRmsDbfs = AudioMath.computeRmsDbfs(buffer, read)
 
-                // Fast attack for footsteps, smooth decay so 1-decimal digits & needle feel natural
-                smoothedDbfs = when {
-                    firstSample -> instantDbfs
-                    instantDbfs >= smoothedDbfs -> smoothedDbfs * 0.25f + instantDbfs * 0.75f
-                    else -> smoothedDbfs * 0.72f + instantDbfs * 0.28f
+                // Slow-weighted damping so quiet bedroom readings stay calm and steady
+                smoothedRmsDbfs = when {
+                    firstSample -> instantRmsDbfs
+                    instantRmsDbfs >= smoothedRmsDbfs -> smoothedRmsDbfs * 0.45f + instantRmsDbfs * 0.55f
+                    else -> smoothedRmsDbfs * 0.90f + instantRmsDbfs * 0.10f
+                }
+                if (firstSample || now - lastNumberUpdateMs >= NUMBER_UPDATE_INTERVAL_MS) {
+                    displayedRmsDbfs = smoothedRmsDbfs
+                    lastNumberUpdateMs = now
                 }
                 firstSample = false
 
-                if (instantDbfs > AudioMath.MIN_DBFS + 0.5f) {
-                    sessionSumDbfs += instantDbfs.toDouble()
+                if (instantRmsDbfs > AudioMath.MIN_DBFS + 0.5f) {
+                    sessionSumRmsDbfs += instantRmsDbfs.toDouble()
                     sessionSampleCount++
                 }
-                if (instantDbfs > sessionMaxDbfs) {
-                    sessionMaxDbfs = instantDbfs
+                if (instantPeakDbfs > sessionMaxDbfs) {
+                    sessionMaxDbfs = instantPeakDbfs
                 }
-                if (instantDbfs > bucketPeak) bucketPeak = instantDbfs
+                if (instantPeakDbfs > bucketPeak) bucketPeak = instantPeakDbfs
                 if (now - bucketStartMs >= ROLLING_BUCKET_MS) {
                     rolling.addLast(RollingPoint(now, bucketPeak))
                     val cutoff = now - ROLLING_WINDOW_MS
@@ -143,13 +153,13 @@ class AmbientMonitor(
                 if (now - lastEmitMs >= UI_EMIT_INTERVAL_MS) {
                     lastEmitMs = now
                     val avgDbfs = if (sessionSampleCount > 0L) {
-                        (sessionSumDbfs / sessionSampleCount.toDouble()).toFloat()
+                        (sessionSumRmsDbfs / sessionSampleCount.toDouble()).toFloat()
                     } else {
                         AudioMath.MIN_DBFS
                     }
                     onReading(
                         ReadingSnapshot(
-                            dbfs = smoothedDbfs,
+                            dbfs = displayedRmsDbfs,
                             avgDbfs = avgDbfs,
                             maxDbfs = sessionMaxDbfs,
                             startEpochMs = sessionStartMs,

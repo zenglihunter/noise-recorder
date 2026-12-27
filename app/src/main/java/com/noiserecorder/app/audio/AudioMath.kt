@@ -229,6 +229,23 @@ object AudioMath {
     }
 
     /**
+     * Compute root-mean-square (RMS) level in dBFS [-90, 0] over a PCM 16-bit buffer slice.
+     * Much steadier than single-sample peak in quiet rooms, matching sound-level-meter readings.
+     */
+    fun computeRmsDbfs(buffer: ShortArray, count: Int): Float {
+        if (count <= 0) return MIN_DBFS
+        var sumSq = 0.0
+        for (i in 0 until count) {
+            val s = buffer[i] / 32768.0
+            sumSq += s * s
+        }
+        val rms = sqrt(sumSq / count.toDouble())
+        if (rms <= 1e-5) return MIN_DBFS
+        val db = (20.0 * log10(rms)).toFloat()
+        return db.coerceIn(MIN_DBFS, MAX_DBFS)
+    }
+
+    /**
      * Converts internal dBFS to consumer-friendly positive estimated dB:
      * clamp(dBFS + 95 + calibrationOffset, 10, 120).
      */
