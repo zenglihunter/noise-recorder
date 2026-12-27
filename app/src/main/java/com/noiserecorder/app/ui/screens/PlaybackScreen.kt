@@ -67,6 +67,7 @@ import com.noiserecorder.app.storage.RecordingRepository
 import com.noiserecorder.app.storage.SegmentedPcmReader
 import com.noiserecorder.app.ui.components.InteractiveWaveformView
 import com.noiserecorder.app.ui.theme.AppTheme
+import com.noiserecorder.app.ui.theme.softCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -228,9 +229,7 @@ fun PlaybackScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
+                .softCard(c, cornerRadius = 22.dp)
                 .padding(14.dp)
         ) {
             Row(
@@ -531,9 +530,7 @@ fun PlaybackScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
+                .softCard(c, cornerRadius = 22.dp)
                 .padding(14.dp)
         ) {
             Row(

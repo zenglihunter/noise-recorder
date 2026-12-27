@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -102,21 +103,42 @@ fun NoiseGaugeDial(
         ) {
             Canvas(
                 modifier = Modifier
-                    .width(260.dp)
-                    .height(150.dp)
+                    .width(268.dp)
+                    .height(152.dp)
             ) {
-                val startAngle = 170f
-                val sweepTotal = 200f
-                val strokeW = 10.dp.toPx()
+                val startAngle = 172f
+                val sweepTotal = 196f
+                val strokeW = 11.dp.toPx()
                 val radius = (size.width / 2f) - 24.dp.toPx()
                 val cx = size.width / 2f
                 val cy = size.height - 16.dp.toPx()
                 val arcTopLeft = Offset(cx - radius, cy - radius)
                 val arcSize = Size(radius * 2f, radius * 2f)
 
-                // Soft background track arc
+                val gaugeGradient = Brush.linearGradient(
+                    colors = if (c.isDark) {
+                        listOf(
+                            Color(0xFF2DD4BF),
+                            Color(0xFF34D399),
+                            Color(0xFFFBBF24),
+                            Color(0xFFFB7185)
+                        )
+                    } else {
+                        listOf(
+                            Color(0xFF0D9488),
+                            Color(0xFF14B8A6),
+                            Color(0xFFF59E0B),
+                            Color(0xFFE55347)
+                        )
+                    },
+                    start = Offset(cx - radius, cy),
+                    end = Offset(cx + radius, cy)
+                )
+
+                // Soft muted full gradient track arc
                 drawArc(
-                    color = c.gridLine,
+                    brush = gaugeGradient,
+                    alpha = if (c.isDark) 0.24f else 0.28f,
                     startAngle = startAngle,
                     sweepAngle = sweepTotal,
                     useCenter = false,
@@ -125,44 +147,11 @@ fun NoiseGaugeDial(
                     style = Stroke(width = strokeW, cap = StrokeCap.Round)
                 )
 
-                // Subtle 3-zone color indicator rim
-                val zoneStroke = 3.5.dp.toPx()
-                val rimRadius = radius + strokeW * 0.72f
-                val rimTopLeft = Offset(cx - rimRadius, cy - rimRadius)
-                val rimSize = Size(rimRadius * 2f, rimRadius * 2f)
-                drawArc(
-                    color = c.mint.copy(alpha = 0.55f),
-                    startAngle = startAngle,
-                    sweepAngle = sweepTotal * 0.55f,
-                    useCenter = false,
-                    topLeft = rimTopLeft,
-                    size = rimSize,
-                    style = Stroke(width = zoneStroke, cap = StrokeCap.Butt)
-                )
-                drawArc(
-                    color = c.amber.copy(alpha = 0.65f),
-                    startAngle = startAngle + sweepTotal * 0.55f,
-                    sweepAngle = sweepTotal * 0.20f,
-                    useCenter = false,
-                    topLeft = rimTopLeft,
-                    size = rimSize,
-                    style = Stroke(width = zoneStroke, cap = StrokeCap.Butt)
-                )
-                drawArc(
-                    color = c.coral.copy(alpha = 0.75f),
-                    startAngle = startAngle + sweepTotal * 0.75f,
-                    sweepAngle = sweepTotal * 0.25f,
-                    useCenter = false,
-                    topLeft = rimTopLeft,
-                    size = rimSize,
-                    style = Stroke(width = zoneStroke, cap = StrokeCap.Butt)
-                )
-
-                // Active value progress arc
+                // Continuous vivid gradient arc up to active value
                 if (hasReading && animatedDb > 0.5f) {
                     val activeSweep = sweepTotal * (animatedDb / 100f).coerceIn(0f, 1f)
                     drawArc(
-                        color = zoneColor,
+                        brush = gaugeGradient,
                         startAngle = startAngle,
                         sweepAngle = activeSweep,
                         useCenter = false,
@@ -173,13 +162,13 @@ fun NoiseGaugeDial(
                 }
 
                 // Ticks (0..100 step 5, major step 20)
-                val innerR = radius - strokeW * 0.85f
+                val innerR = radius - strokeW * 0.90f
                 for (dbTick in 0..100 step 5) {
                     val frac = dbTick / 100f
                     val angleDeg = startAngle + sweepTotal * frac
                     val rad = angleDeg * (PI / 180.0)
                     val isMajor = dbTick % 20 == 0
-                    val tickLen = if (isMajor) 9.dp.toPx() else 5.dp.toPx()
+                    val tickLen = if (isMajor) 8.5.dp.toPx() else 4.5.dp.toPx()
                     val rOut = innerR
                     val rIn = innerR - tickLen
                     val x1 = cx + (cos(rad) * rOut).toFloat()
@@ -187,15 +176,15 @@ fun NoiseGaugeDial(
                     val x2 = cx + (cos(rad) * rIn).toFloat()
                     val y2 = cy + (sin(rad) * rIn).toFloat()
                     drawLine(
-                        color = if (isMajor) c.textSecondary else c.textMuted.copy(alpha = 0.5f),
+                        color = if (isMajor) c.textSecondary else c.textMuted.copy(alpha = 0.45f),
                         start = Offset(x1, y1),
                         end = Offset(x2, y2),
-                        strokeWidth = if (isMajor) 1.8.dp.toPx() else 1.dp.toPx(),
+                        strokeWidth = if (isMajor) 1.6.dp.toPx() else 1.dp.toPx(),
                         cap = StrokeCap.Round
                     )
 
                     if (isMajor) {
-                        val labelR = innerR - 21.dp.toPx()
+                        val labelR = innerR - 20.dp.toPx()
                         val lx = cx + (cos(rad) * labelR).toFloat()
                         val ly = cy + (sin(rad) * labelR).toFloat() + 3.5.dp.toPx()
                         drawContext.canvas.nativeCanvas.drawText(dbTick.toString(), lx, ly, tickPaint)
@@ -206,8 +195,8 @@ fun NoiseGaugeDial(
                 val needleAngleDeg = startAngle + sweepTotal * (animatedDb / 100f).coerceIn(0f, 1f)
                 val nRad = needleAngleDeg * (PI / 180.0)
                 val perpRad = nRad + PI / 2.0
-                val needleLen = radius - 14.dp.toPx()
-                val tailLen = 14.dp.toPx()
+                val needleLen = radius - 16.dp.toPx()
+                val tailLen = 12.dp.toPx()
                 val baseHalfW = 3.2.dp.toPx()
 
                 val tip = Offset(
@@ -235,18 +224,18 @@ fun NoiseGaugeDial(
                     close()
                 }
                 drawPath(needlePath, color = if (hasReading) c.coral else c.textMuted)
-                drawCircle(color = c.card, radius = 6.5.dp.toPx(), center = Offset(cx, cy))
-                drawCircle(color = if (hasReading) c.coral else c.textMuted, radius = 4.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(color = c.card, radius = 7.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(color = if (hasReading) c.coral else c.textMuted, radius = 4.5.dp.toPx(), center = Offset(cx, cy))
             }
 
             // Big 1-decimal dB readout nested cleanly under the pivot
             Row(
                 verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.padding(bottom = 2.dp)
+                modifier = Modifier.padding(bottom = 0.dp)
             ) {
                 Text(
                     text = if (hasReading) String.format(java.util.Locale.US, "%.1f", displayDb) else "--.-",
-                    fontSize = 40.sp,
+                    fontSize = 42.sp,
                     fontWeight = FontWeight.Bold,
                     color = c.textPrimary,
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
@@ -258,31 +247,35 @@ fun NoiseGaugeDial(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     color = c.textSecondary,
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    modifier = Modifier.padding(bottom = 7.dp)
                 )
             }
         }
 
-        // Live Chinese ambient description (e.g. "40 dB：安静室内") + clickable "参考分贝 ?" pill
-        Spacer(modifier = Modifier.height(4.dp))
+        // Unified capsule pill: live Chinese ambient description + "参考分贝 ?"
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(c.surfaceAlt)
+                .clickable { onReferenceClick() }
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = activeLevel?.displayLine ?: "正在等待麦克风读数...",
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (activeLevel != null) zoneColor else c.textMuted
             )
-            Row(
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(c.surfaceAlt)
-                    .clickable { onReferenceClick() }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                    .width(1.dp)
+                    .height(12.dp)
+                    .background(c.cardBorder)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "参考分贝",
                     fontSize = 11.sp,
@@ -290,9 +283,9 @@ fun NoiseGaugeDial(
                 )
                 Spacer(modifier = Modifier.width(3.dp))
                 Icon(
-                    imageVector = Icons.Rounded.HelpOutline,
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                     contentDescription = "查看分贝环境音对照表",
-                    tint = c.textSecondary,
+                    tint = c.textMuted,
                     modifier = Modifier.size(13.dp)
                 )
             }

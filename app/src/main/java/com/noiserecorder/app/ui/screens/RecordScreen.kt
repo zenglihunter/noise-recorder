@@ -58,14 +58,15 @@ import com.noiserecorder.app.ui.components.AmbientReferenceSheet
 import com.noiserecorder.app.ui.components.NoiseGaugeDial
 import com.noiserecorder.app.ui.components.RollingLoudnessChart
 import com.noiserecorder.app.ui.theme.AppTheme
+import com.noiserecorder.app.ui.theme.softCard
 import kotlin.math.roundToInt
 
 /**
- * Consumer-first Recording & Live Sound Meter screen:
- * - Opens straight into live foreground ambient monitoring (gauge dial + 1-decimal dB + Chinese sound label)
- * - No file written until user taps the big red "开始录音" button
- * - Tapping "参考分贝 ?" shows the full Chinese ambient reference table highlighting current level
- * - Keeps metrics simple (peak + event count)
+ * Refined flagship consumer layout:
+ * - Unified Hero Card: gradient semi-circular dB gauge + 1-decimal readout + unified Chinese ambient pill
+ *   + slim live status bar + integrated primary Coral CTA button
+ * - Floating softCard elevation on light mode (clean hairline border on dark mode)
+ * - Smooth Bézier 1-minute live curve with gradient fill & -60s..0s X-axis ticks
  */
 @Composable
 fun RecordScreen(
@@ -90,7 +91,6 @@ fun RecordScreen(
     var showAdvanced by remember { mutableStateOf(false) }
     var showRefSheet by remember { mutableStateOf(false) }
 
-    // Choose active reading stream: RecordingService while recording, foreground AmbientMonitor while idle
     val liveHasReading = when {
         isRecording -> snapshot.hasLiveReading
         !isPaused -> snapshot.ambientHasReading
@@ -107,8 +107,8 @@ fun RecordScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
+            .padding(top = 2.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         snapshot.storageWarningMessage?.let { msg ->
             AlertBanner(text = msg, isError = true)
@@ -120,14 +120,12 @@ fun RecordScreen(
             AlertBanner(text = "麦克风暂时被其他应用占用，稍后自动恢复监测", isError = false)
         }
 
-        // Hero Sound Meter Gauge Card (dial + 1-decimal dB + live Chinese sound description)
+        // Unified Hero Card: Gauge Dial + Unified Pill + Status Strip + Primary CTA Button
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .softCard(c, cornerRadius = 22.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             NoiseGaugeDial(
                 displayDb = livePositiveDb,
@@ -135,14 +133,14 @@ fun RecordScreen(
                 onReferenceClick = { showRefSheet = true }
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Compact simple metrics row (status on left, session peak & count on right)
+            // Slim rounded status strip (light mint tint when live monitoring)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(c.plotBg)
+                    .background(if (isRecording) c.dangerBg else c.mintDim.copy(alpha = if (c.isDark) 0.55f else 0.72f))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -161,7 +159,7 @@ fun RecordScreen(
                                 }
                             )
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     val statusText = when {
                         isRecording -> "录音中 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)}"
                         isPaused -> "已暂停 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)}"
@@ -172,12 +170,12 @@ fun RecordScreen(
                     Text(
                         text = statusText,
                         fontSize = 12.sp,
-                        color = if (isRecording) c.textPrimary else c.textSecondary,
+                        fontWeight = if (isRecording) FontWeight.Medium else FontWeight.Normal,
+                        color = if (isRecording) c.dangerText else c.textPrimary,
                         fontFamily = if (isRecording || isPaused) FontFamily.Monospace else FontFamily.SansSerif
                     )
                 }
 
-                // Simple peak + count (tap to reset peak during recording)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -216,85 +214,89 @@ fun RecordScreen(
                         Text(
                             text = "点录音才保存",
                             fontSize = 11.sp,
-                            color = c.textMuted
+                            color = c.textSecondary
                         )
                     }
                 }
             }
-        }
 
-        // Big Friendly Primary CTA Button
-        if (isPaused) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onResumeRecording,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = c.mint,
-                        contentColor = c.onMint
-                    )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Integrated Primary CTA Button inside the Hero Card
+            if (isPaused) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("继续录音", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onResumeRecording,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(15.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onMint
+                        )
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("继续录音", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onStopRecording,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(15.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.coral,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("停止并查看", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
+            } else {
                 Button(
-                    onClick = onStopRecording,
+                    onClick = { if (isRecording) onStopRecording() else onStartRecording() },
                     modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(15.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = c.coral,
+                        containerColor = if (isRecording) c.coralDark else c.coral,
                         contentColor = Color.White
-                    )
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = if (c.isDark) 0.dp else 2.dp,
+                        pressedElevation = 0.dp
+                    ),
+                    contentPadding = PaddingValues(0.dp)
                 ) {
-                    Icon(Icons.Rounded.Stop, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("停止并查看", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
+                        contentDescription = null,
+                        modifier = Modifier.size(if (isRecording) 21.dp else 17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isRecording) "停止录音并回放" else "开始录音",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            }
-        } else {
-            Button(
-                onClick = { if (isRecording) onStopRecording() else onStartRecording() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecording) c.coralDark else c.coral,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Icon(
-                    imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
-                    contentDescription = null,
-                    modifier = Modifier.size(if (isRecording) 22.dp else 18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isRecording) "停止录音并回放" else "开始录音",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
 
-        // Prominent Auto-Scaled Rolling Loudness Curve (moves live immediately on open!)
+        // Smooth 1-Minute Rolling Loudness Curve Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
-                .padding(14.dp)
+                .softCard(c, cornerRadius = 22.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -303,12 +305,12 @@ fun RecordScreen(
             ) {
                 Text("声音波动曲线", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                 Text(
-                    text = if (isRecording) "录音中 · 最近 1 分钟" else "实时监测 · 最近 1 分钟",
-                    fontSize = 11.sp,
+                    text = if (isRecording) "录音中 · 最近 1 分钟" else "最近 1 分钟",
+                    fontSize = 12.sp,
                     color = c.textMuted
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             RollingLoudnessChart(
                 points = liveRollingPoints,
                 events = if (isRecording || isPaused) snapshot.events else emptyList(),
@@ -318,14 +320,12 @@ fun RecordScreen(
             )
         }
 
-        // Noise Events Card (only logs after user taps "开始录音")
+        // Noise Events Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
-                .padding(14.dp)
+                .softCard(c, cornerRadius = 22.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -351,7 +351,7 @@ fun RecordScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             if (snapshot.events.isEmpty()) {
                 val hint = if (isRecording) {
@@ -382,9 +382,7 @@ fun RecordScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
+                .softCard(c, cornerRadius = 20.dp)
         ) {
             Row(
                 modifier = Modifier

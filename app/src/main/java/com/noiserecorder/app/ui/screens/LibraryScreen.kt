@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.noiserecorder.app.audio.AudioMath
 import com.noiserecorder.app.model.RecordingMeta
 import com.noiserecorder.app.ui.theme.AppTheme
+import com.noiserecorder.app.ui.theme.softCard
 
 @Composable
 fun LibraryScreen(
@@ -232,11 +233,9 @@ private fun RecordingCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.card)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(16.dp))
+            .softCard(c, cornerRadius = 18.dp)
             .clickable { onOpen() }
-            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)
+            .padding(start = 15.dp, top = 13.dp, bottom = 13.dp, end = 6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

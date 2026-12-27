@@ -68,6 +68,7 @@ import com.noiserecorder.app.export.VideoTrimmer
 import com.noiserecorder.app.model.ExportedVideoMeta
 import com.noiserecorder.app.storage.ExportedVideoRepository
 import com.noiserecorder.app.ui.theme.AppTheme
+import com.noiserecorder.app.ui.theme.softCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -145,9 +146,7 @@ fun VideoPlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
+                .softCard(c, cornerRadius = 20.dp)
                 .padding(10.dp)
         ) {
             Box(
@@ -355,9 +354,7 @@ fun VideoPlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
+                .softCard(c, cornerRadius = 20.dp)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -408,9 +405,7 @@ fun VideoPlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(c.card)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
+                .softCard(c, cornerRadius = 20.dp)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

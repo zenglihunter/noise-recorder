@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.NoiseRecorder" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F3F6F5</item>
-        <item name="android:statusBarColor">#F3F6F5</item>
+        <item name="android:windowBackground">#F4F7F6</item>
+        <item name="android:statusBarColor">#F4F7F6</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>

@@ -1,5 +1,8 @@
 package com.noiserecorder.app.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,10 +12,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Immutable
@@ -46,11 +54,11 @@ data class AppPalette(
 // Default clean minimalist Light theme (consumer-friendly)
 val LightPalette = AppPalette(
     isDark = false,
-    background = Color(0xFFF3F6F5),
+    background = Color(0xFFF4F7F6),
     card = Color(0xFFFFFFFF),
-    cardBorder = Color(0xFFE1E8E5),
-    plotBg = Color(0xFFF1F6F4),
-    surfaceAlt = Color(0xFFEDF2F0),
+    cardBorder = Color(0xFFE8EEEB),
+    plotBg = Color(0xFFF4F8F6),
+    surfaceAlt = Color(0xFFEEF3F1),
     mint = Color(0xFF0D9488),
     mintBright = Color(0xFF0F766E),
     mintDim = Color(0xFFE3F5F2),
@@ -67,7 +75,7 @@ val LightPalette = AppPalette(
     dangerBg = Color(0xFFFEECEB),
     dangerText = Color(0xFFB91C1C),
     waveUnplayed = Color(0xFFC4D4CF),
-    gridLine = Color(0xFFDFE7E4),
+    gridLine = Color(0xFFE2E9E6),
     playheadColor = Color(0xFF0F172A)
 )
 
@@ -77,7 +85,7 @@ val DarkPalette = AppPalette(
     background = Color(0xFF111312),
     card = Color(0xFF191C1A),
     cardBorder = Color(0xFF262C28),
-    plotBg = Color(0xFF0B0D0C),
+    plotBg = Color(0xFF0D100F),
     surfaceAlt = Color(0xFF212623),
     mint = Color(0xFF2BB68E),
     mintBright = Color(0xFF34D399),
@@ -106,6 +114,32 @@ object AppTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalAppPalette.current
+}
+
+/**
+ * Cohesive flagship card modifier:
+ * - Light mode: gentle ambient shadow + ultra-subtle hairline border on pure white
+ * - Dark mode: crisp elevated dark surface with clean border
+ */
+fun Modifier.softCard(palette: AppPalette, cornerRadius: Dp = 22.dp): Modifier {
+    val shape = RoundedCornerShape(cornerRadius)
+    return if (palette.isDark) {
+        this
+            .clip(shape)
+            .background(palette.card)
+            .border(1.dp, palette.cardBorder, shape)
+    } else {
+        this
+            .shadow(
+                elevation = 3.dp,
+                shape = shape,
+                ambientColor = Color(0x140F172A),
+                spotColor = Color(0x120F172A)
+            )
+            .clip(shape)
+            .background(palette.card)
+            .border(0.75.dp, palette.cardBorder, shape)
+    }
 }
 
 private val AppTypography = Typography(

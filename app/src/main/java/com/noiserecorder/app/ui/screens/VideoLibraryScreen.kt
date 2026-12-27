@@ -65,6 +65,7 @@ import com.noiserecorder.app.audio.AudioMath
 import com.noiserecorder.app.model.ExportedVideoMeta
 import com.noiserecorder.app.storage.ExportedVideoRepository
 import com.noiserecorder.app.ui.theme.AppTheme
+import com.noiserecorder.app.ui.theme.softCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -337,21 +338,19 @@ private fun VideoCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.card)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(16.dp))
+            .softCard(c, cornerRadius = 18.dp)
             .clickable { onOpen() }
-            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Video thumbnail with play overlay & duration pill
         Box(
             modifier = Modifier
-                .width(116.dp)
-                .height(66.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .width(124.dp)
+                .height(70.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(c.plotBg)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(10.dp)),
+                .border(0.75.dp, c.cardBorder, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             thumbBitmap?.let { bmp ->

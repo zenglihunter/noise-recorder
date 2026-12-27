@@ -18,6 +18,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -81,15 +83,14 @@ fun RollingLoudnessChart(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(170.dp)
+            .height(176.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(c.plotBg)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(12.dp))
+            .background(if (c.isDark) c.plotBg else c.card)
     ) {
-        val leftPad = 36.dp.toPx()
+        val leftPad = 32.dp.toPx()
         val rightPad = 10.dp.toPx()
-        val topPad = 16.dp.toPx()
-        val bottomPad = 12.dp.toPx()
+        val topPad = 14.dp.toPx()
+        val bottomPad = 24.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
 
@@ -102,7 +103,8 @@ fun RollingLoudnessChart(
             return topPad + plotH * (1f - norm)
         }
 
-        // Dynamic Y-axis ticks (3 evenly spaced positive dB ticks inside adaptive window)
+        // Dynamic Y-axis ticks (subtle dashed horizontal gridlines)
+        val dashGrid = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
         val tickFractions = listOf(0.85f, 0.5f, 0.15f)
         tickFractions.forEach { frac ->
             val tickDbfs = minDb + span * frac
@@ -111,23 +113,29 @@ fun RollingLoudnessChart(
                 color = c.gridLine,
                 start = Offset(leftPad, y),
                 end = Offset(size.width - rightPad, y),
-                strokeWidth = 1.dp.toPx()
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dashGrid
             )
             val txt = AudioMath.formatDbNumber(tickDbfs, calibrationOffset)
-            drawContext.canvas.nativeCanvas.drawText(txt, 8.dp.toPx(), y + 3.5.dp.toPx(), labelPaint)
+            drawContext.canvas.nativeCanvas.drawText(txt, 4.dp.toPx(), y + 3.5.dp.toPx(), labelPaint)
+        }
+
+        // Clean X-axis time labels: -60s, -40s, -20s, 0s
+        val xTickLabels = listOf(0f to "-60s", 0.333f to "-40s", 0.667f to "-20s", 1f to "0s")
+        val xLabelY = size.height - 6.dp.toPx()
+        xTickLabels.forEach { (frac, txt) ->
+            val w = labelPaint.measureText(txt)
+            val rawX = leftPad + plotW * frac - w / 2f
+            val clampedX = rawX.coerceIn(leftPad, size.width - rightPad - w)
+            drawContext.canvas.nativeCanvas.drawText(txt, clampedX, xLabelY, labelPaint)
         }
 
         val endTimeMs = points.lastOrNull()?.timestampMs ?: System.currentTimeMillis()
         val startTimeMs = endTimeMs - windowMs
 
-        // Rolling loudness curve with peak-preserving bucketing + bolder stroke
+        // Peak-preserving smooth cubic Bézier curve + soft vertical gradient fill
         if (points.size >= 2) {
-            val linePath = Path()
-            val fillPath = Path()
-            var firstX = leftPad
-            var started = false
-
-            val cols = plotW.roundToInt().coerceIn(60, 380)
+            val cols = 90
             val colMax = FloatArray(cols) { Float.NaN }
 
             points.forEach { pt ->
@@ -140,33 +148,49 @@ fun RollingLoudnessChart(
                 }
             }
 
-            var lastX = leftPad
+            val curvePts = ArrayList<Offset>(cols)
             for (col in 0 until cols) {
                 if (colMax[col].isNaN()) continue
                 val x = leftPad + (col.toFloat() / (cols - 1)) * plotW
                 val y = dbToY(colMax[col])
-                if (!started) {
-                    firstX = x
-                    linePath.moveTo(x, y)
-                    fillPath.moveTo(x, topPad + plotH)
-                    fillPath.lineTo(x, y)
-                    started = true
-                } else {
-                    linePath.lineTo(x, y)
-                    fillPath.lineTo(x, y)
-                }
-                lastX = x
+                curvePts.add(Offset(x, y))
             }
 
-            if (started) {
-                fillPath.lineTo(lastX, topPad + plotH)
-                fillPath.lineTo(firstX, topPad + plotH)
+            if (curvePts.isNotEmpty()) {
+                val linePath = Path()
+                val fillPath = Path()
+                val baseY = topPad + plotH
+
+                linePath.moveTo(curvePts[0].x, curvePts[0].y)
+                fillPath.moveTo(curvePts[0].x, baseY)
+                fillPath.lineTo(curvePts[0].x, curvePts[0].y)
+
+                for (i in 1 until curvePts.size) {
+                    val prev = curvePts[i - 1]
+                    val curr = curvePts[i]
+                    val midX = (prev.x + curr.x) / 2f
+                    linePath.cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                    fillPath.cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                }
+
+                fillPath.lineTo(curvePts.last().x, baseY)
                 fillPath.close()
-                drawPath(fillPath, color = c.mint.copy(alpha = if (c.isDark) 0.22f else 0.16f))
+
                 drawPath(
-                    linePath,
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            c.mint.copy(alpha = if (c.isDark) 0.30f else 0.22f),
+                            c.mint.copy(alpha = 0.0f)
+                        ),
+                        startY = topPad,
+                        endY = baseY
+                    )
+                )
+                drawPath(
+                    path = linePath,
                     color = c.mint,
-                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
         }
