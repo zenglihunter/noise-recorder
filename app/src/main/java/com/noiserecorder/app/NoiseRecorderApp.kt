@@ -43,7 +43,7 @@ class NoiseRecorderApp : Application() {
         _liveSnapshot.value = LiveRecordingSnapshot(
             thresholdDbfs = prefs.thresholdDbfs,
             monitorGain = prefs.monitorGain,
-            diagnostics = captureEngine.probeDiagnosticsOnly()
+            diagnostics = captureEngine.probeDiagnosticsOnly(prefs.audioSourcePreference)
         )
 
         // Crash recovery scan on startup

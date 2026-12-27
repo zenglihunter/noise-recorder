@@ -1,6 +1,7 @@
 package com.noiserecorder.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -30,9 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.QuestionMark
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -41,6 +44,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,15 +54,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.noiserecorder.app.export.AudioExporter
-import com.noiserecorder.app.model.DbDisplayMode
 import com.noiserecorder.app.model.RecordingMeta
 import com.noiserecorder.app.service.RecordingService
 import com.noiserecorder.app.ui.components.HelpDiagnosticsSheet
@@ -66,7 +71,7 @@ import com.noiserecorder.app.ui.components.PermissionRationaleDialog
 import com.noiserecorder.app.ui.screens.LibraryScreen
 import com.noiserecorder.app.ui.screens.PlaybackScreen
 import com.noiserecorder.app.ui.screens.RecordScreen
-import com.noiserecorder.app.ui.theme.AppColors
+import com.noiserecorder.app.ui.theme.AppTheme
 import com.noiserecorder.app.ui.theme.NoiseRecorderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -83,30 +88,56 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as NoiseRecorderApp
         setContent {
-            NoiseRecorderTheme {
-                NoiseRecorderRoot(app = app)
+            var darkTheme by remember { mutableStateOf(app.prefs.darkThemeEnabled) }
+            NoiseRecorderTheme(darkTheme = darkTheme) {
+                NoiseRecorderRoot(
+                    app = app,
+                    darkTheme = darkTheme,
+                    onDarkThemeChange = { enabled ->
+                        darkTheme = enabled
+                        app.prefs.darkThemeEnabled = enabled
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
+private fun NoiseRecorderRoot(
+    app: NoiseRecorderApp,
+    darkTheme: Boolean,
+    onDarkThemeChange: (Boolean) -> Unit
+) {
+    val c = AppTheme.colors
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Keep system status bar & nav bar colors matched dynamically with Light/Dark toggle
+    SideEffect {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            window.statusBarColor = c.background.toArgb()
+            window.navigationBarColor = c.card.toArgb()
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
 
     val snapshot by app.liveSnapshot.collectAsState()
     val libraryRevision by app.libraryRevision.collectAsState()
     val recoveredCount by app.recoveredCount.collectAsState()
 
     var currentTab by remember { mutableStateOf(AppTab.RECORD) }
-    var dbMode by remember { mutableStateOf(app.prefs.dbDisplayMode) }
+    var audioSourcePref by remember { mutableStateOf(app.prefs.audioSourcePreference) }
     var calibrationOffset by remember { mutableStateOf(app.prefs.calibrationOffsetDb) }
     var recordings by remember { mutableStateOf<List<RecordingMeta>>(emptyList()) }
     var selectedRecording by remember { mutableStateOf<RecordingMeta?>(null) }
     var initialSeekMs by remember { mutableStateOf<Long?>(null) }
-    var showHelpSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var showPermDialog by remember { mutableStateOf(false) }
     var availableBytes by remember { mutableStateOf(app.repository.getAvailableBytes()) }
     var totalUsedBytes by remember { mutableStateOf(app.repository.getTotalRecordingsBytes()) }
@@ -150,7 +181,6 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
         }
     }
 
-    // First-launch permission rationale dialog
     LaunchedEffect(Unit) {
         if (!app.prefs.onboardingShown && missingAnyRequiredPermission()) {
             app.prefs.onboardingShown = true
@@ -158,7 +188,6 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
         }
     }
 
-    // Refresh library list whenever recordings change
     LaunchedEffect(libraryRevision, currentTab) {
         val loaded = withContext(Dispatchers.IO) {
             app.repository.listRecordings()
@@ -172,7 +201,6 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
         }
     }
 
-    // Notify user when startup crash recovery salvaged recordings
     LaunchedEffect(recoveredCount) {
         if (recoveredCount > 0) {
             snackbarHostState.showSnackbar("已从异常中断中自动恢复 $recoveredCount 条录音")
@@ -180,7 +208,6 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
         }
     }
 
-    // Auto-navigate to Playback / Edit page immediately after recording stops (req 4.7)
     LaunchedEffect(snapshot.lastCompletedRecordingId) {
         val completedId = snapshot.lastCompletedRecordingId ?: return@LaunchedEffect
         if (completedId == lastHandledCompletedId) return@LaunchedEffect
@@ -202,28 +229,30 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
+            .background(c.background)
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars),
-        containerColor = AppColors.Background,
+        containerColor = c.background,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
                     snackbarData = data,
-                    containerColor = AppColors.SurfaceAlt,
-                    contentColor = AppColors.TextPrimary
+                    containerColor = c.card,
+                    contentColor = c.textPrimary
                 )
             }
         },
         topBar = {
             TopBar(
                 currentTab = currentTab,
+                darkTheme = darkTheme,
                 playbackTitle = selectedRecording?.displayName,
                 onBack = { currentTab = AppTab.LIBRARY },
-                onHelpClick = {
+                onToggleTheme = { onDarkThemeChange(!darkTheme) },
+                onSettingsClick = {
                     availableBytes = app.repository.getAvailableBytes()
                     totalUsedBytes = app.repository.getTotalRecordingsBytes()
-                    showHelpSheet = true
+                    showSettingsSheet = true
                 }
             )
         },
@@ -246,21 +275,7 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
                 AppTab.RECORD -> {
                     RecordScreen(
                         snapshot = snapshot,
-                        dbMode = dbMode,
                         calibrationOffset = calibrationOffset,
-                        onToggleDbMode = {
-                            val next = if (dbMode == DbDisplayMode.NEGATIVE_DBFS) {
-                                DbDisplayMode.POSITIVE_ESTIMATED
-                            } else {
-                                DbDisplayMode.NEGATIVE_DBFS
-                            }
-                            dbMode = next
-                            app.prefs.dbDisplayMode = next
-                        },
-                        onCalibrationChange = { offset ->
-                            calibrationOffset = offset
-                            app.prefs.calibrationOffsetDb = offset
-                        },
                         onStartRecording = {
                             if (hasRecordPermission()) {
                                 RecordingService.startRecording(context)
@@ -324,7 +339,6 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
                 AppTab.LIBRARY -> {
                     LibraryScreen(
                         recordings = recordings,
-                        dbMode = dbMode,
                         calibrationOffset = calibrationOffset,
                         availableBytes = availableBytes,
                         onOpenRecording = { rec ->
@@ -383,8 +397,8 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
                             meta = rec,
                             initialSeekMs = initialSeekMs,
                             repository = app.repository,
-                            dbMode = dbMode,
                             calibrationOffset = calibrationOffset,
+                            darkTheme = darkTheme,
                             initialGain = app.prefs.playbackGain,
                             onGainPersisted = { app.prefs.playbackGain = it }
                         )
@@ -394,12 +408,29 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
         }
     }
 
-    if (showHelpSheet) {
+    if (showSettingsSheet) {
         HelpDiagnosticsSheet(
+            darkThemeEnabled = darkTheme,
+            audioSourcePreference = audioSourcePref,
+            calibrationOffset = calibrationOffset,
             diagnostics = snapshot.diagnostics,
             availableBytes = availableBytes,
             totalRecordingsBytes = totalUsedBytes,
-            onDismiss = { showHelpSheet = false }
+            onDarkThemeChange = onDarkThemeChange,
+            onAudioSourceChange = { pref ->
+                audioSourcePref = pref
+                app.prefs.audioSourcePreference = pref
+                if (snapshot.activeRecordingId == null) {
+                    app.updateLiveSnapshot {
+                        it.copy(diagnostics = app.captureEngine.probeDiagnosticsOnly(pref))
+                    }
+                }
+            },
+            onCalibrationChange = { offset ->
+                calibrationOffset = offset
+                app.prefs.calibrationOffsetDb = offset
+            },
+            onDismiss = { showSettingsSheet = false }
         )
     }
 
@@ -417,14 +448,17 @@ private fun NoiseRecorderRoot(app: NoiseRecorderApp) {
 @Composable
 private fun TopBar(
     currentTab: AppTab,
+    darkTheme: Boolean,
     playbackTitle: String?,
     onBack: () -> Unit,
-    onHelpClick: () -> Unit
+    onToggleTheme: () -> Unit,
+    onSettingsClick: () -> Unit
 ) {
+    val c = AppTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -437,15 +471,15 @@ private fun TopBar(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(AppColors.Card)
-                        .border(1.dp, AppColors.CardBorder, CircleShape)
+                        .background(c.card)
+                        .border(1.dp, c.cardBorder, CircleShape)
                         .clickable { onBack() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
-                        tint = AppColors.TextPrimary,
+                        tint = c.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -459,28 +493,48 @@ private fun TopBar(
                 },
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary,
+                color = c.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        // Top-right '?' Help & Diagnostics button
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, CircleShape)
-                .clickable { onHelpClick() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.QuestionMark,
-                contentDescription = "说明与诊断",
-                tint = AppColors.TextSecondary,
-                modifier = Modifier.size(18.dp)
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // One-tap Light/Dark theme switch
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(c.card)
+                    .border(1.dp, c.cardBorder, CircleShape)
+                    .clickable { onToggleTheme() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                    contentDescription = if (darkTheme) "切换到浅色模式" else "切换到深色模式",
+                    tint = c.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            // Settings & diagnostics button
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(c.card)
+                    .border(1.dp, c.cardBorder, CircleShape)
+                    .clickable { onSettingsClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "设置与说明",
+                    tint = c.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -491,11 +545,12 @@ private fun BottomNavBar(
     libraryCount: Int,
     onSelectTab: (AppTab) -> Unit
 ) {
+    val c = AppTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(AppColors.Card)
-            .border(1.dp, AppColors.CardBorder)
+            .background(c.card)
+            .border(1.dp, c.cardBorder)
             .padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
@@ -524,7 +579,8 @@ private fun NavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (selected) AppColors.MintBright else AppColors.TextMuted
+    val c = AppTheme.colors
+    val fg = if (selected) c.mintBright else c.textMuted
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -534,6 +590,11 @@ private fun NavItem(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(22.dp))
-        Text(text = label, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = fg)
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = fg
+        )
     }
 }

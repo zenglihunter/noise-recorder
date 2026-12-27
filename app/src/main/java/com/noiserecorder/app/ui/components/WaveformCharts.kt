@@ -18,103 +18,115 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.noiserecorder.app.audio.AudioMath
-import com.noiserecorder.app.model.DbDisplayMode
 import com.noiserecorder.app.model.NoiseEvent
 import com.noiserecorder.app.model.RollingPoint
-import com.noiserecorder.app.ui.theme.AppColors
+import com.noiserecorder.app.ui.theme.AppTheme
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Rolling ~3-minute loudness history curve for the Recording screen.
- * Strictly NO real-time oscillating waveform on top — only this scrolling loudness curve
- * where footsteps appear as sharp spikes with orange triangle event markers.
+ * Dynamic auto-scaled rolling ~3-minute loudness history curve for the Recording screen.
+ * Auto-adapts vertical axis to ambient noise floor -> peak so even quiet upstairs footsteps
+ * form tall, unmistakable spikes. Displays positive estimated dB only.
  */
 @Composable
 fun RollingLoudnessChart(
     points: List<RollingPoint>,
     events: List<NoiseEvent>,
     thresholdDbfs: Float,
-    dbMode: DbDisplayMode,
     calibrationOffset: Float,
     modifier: Modifier = Modifier
 ) {
+    val c = AppTheme.colors
     val windowMs = 180_000L
-    val minDb = -80f
-    val maxDb = 0f
     val density = LocalDensity.current
 
-    val labelPaint = remember(density) {
+    val labelColorArgb = c.textMuted.toArgb()
+    val thrLabelColorArgb = c.orange.toArgb()
+
+    val labelPaint = remember(density, labelColorArgb) {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor("#6B7280")
+            color = labelColorArgb
             textSize = with(density) { 10.dp.toPx() }
         }
     }
-    val thrLabelPaint = remember(density) {
+    val thrLabelPaint = remember(density, thrLabelColorArgb) {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor("#FB923C")
+            color = thrLabelColorArgb
             textSize = with(density) { 10.dp.toPx() }
             isFakeBoldText = true
         }
     }
 
+    val dynamicWindow = remember(points, thresholdDbfs) {
+        AudioMath.computeDynamicRollingWindow(
+            dbfsValues = points.map { it.peakDbfs },
+            thresholdDbfs = thresholdDbfs
+        )
+    }
+
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(176.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.PlotBg)
-            .border(1.dp, AppColors.CardBorder, RoundedCornerShape(10.dp))
+            .height(190.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.plotBg)
+            .border(1.dp, c.cardBorder, RoundedCornerShape(12.dp))
     ) {
         val leftPad = 36.dp.toPx()
-        val rightPad = 8.dp.toPx()
-        val topPad = 14.dp.toPx()
-        val bottomPad = 10.dp.toPx()
+        val rightPad = 10.dp.toPx()
+        val topPad = 16.dp.toPx()
+        val bottomPad = 12.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
 
+        val minDb = dynamicWindow.minDbfs
+        val maxDb = dynamicWindow.maxDbfs
+        val span = (maxDb - minDb).coerceAtLeast(1f)
+
         fun dbToY(dbfs: Float): Float {
-            val norm = ((dbfs.coerceIn(minDb, maxDb) - minDb) / (maxDb - minDb)).coerceIn(0f, 1f)
+            val norm = ((dbfs.coerceIn(minDb, maxDb) - minDb) / span).coerceIn(0f, 1f)
             return topPad + plotH * (1f - norm)
         }
 
-        // Grid ticks (-20, -40, -60 dBFS, converted dynamically in positive mode!)
-        val tickValues = listOf(-20f, -40f, -60f)
-        tickValues.forEach { tickDbfs ->
+        // Dynamic Y-axis ticks (3 evenly spaced positive dB ticks inside adaptive window)
+        val tickFractions = listOf(0.85f, 0.5f, 0.15f)
+        tickFractions.forEach { frac ->
+            val tickDbfs = minDb + span * frac
             val y = dbToY(tickDbfs)
             drawLine(
-                color = AppColors.GridLine,
+                color = c.gridLine,
                 start = Offset(leftPad, y),
                 end = Offset(size.width - rightPad, y),
                 strokeWidth = 1.dp.toPx()
             )
-            val txt = AudioMath.formatDbNumber(tickDbfs, dbMode, calibrationOffset)
-            drawContext.canvas.nativeCanvas.drawText(txt, 8.dp.toPx(), y + 4.dp.toPx(), labelPaint)
+            val txt = AudioMath.formatDbNumber(tickDbfs, calibrationOffset)
+            drawContext.canvas.nativeCanvas.drawText(txt, 8.dp.toPx(), y + 3.5.dp.toPx(), labelPaint)
         }
 
         val endTimeMs = points.lastOrNull()?.timestampMs ?: System.currentTimeMillis()
         val startTimeMs = endTimeMs - windowMs
 
-        // Rolling loudness curve (mint green area + crisp peak line)
+        // Rolling loudness curve with peak-preserving bucketing + bolder stroke
         if (points.size >= 2) {
             val linePath = Path()
             val fillPath = Path()
             var firstX = leftPad
             var started = false
 
-            // Bucket down to pixels using MAX peak so narrow footstep spikes are never averaged away
-            val cols = plotW.roundToInt().coerceIn(60, 400)
+            val cols = plotW.roundToInt().coerceIn(60, 380)
             val colMax = FloatArray(cols) { Float.NaN }
 
             points.forEach { pt ->
@@ -128,10 +140,10 @@ fun RollingLoudnessChart(
             }
 
             var lastX = leftPad
-            for (c in 0 until cols) {
-                if (colMax[c].isNaN()) continue
-                val x = leftPad + (c.toFloat() / (cols - 1)) * plotW
-                val y = dbToY(colMax[c])
+            for (col in 0 until cols) {
+                if (colMax[col].isNaN()) continue
+                val x = leftPad + (col.toFloat() / (cols - 1)) * plotW
+                val y = dbToY(colMax[col])
                 if (!started) {
                     firstX = x
                     linePath.moveTo(x, y)
@@ -149,11 +161,11 @@ fun RollingLoudnessChart(
                 fillPath.lineTo(lastX, topPad + plotH)
                 fillPath.lineTo(firstX, topPad + plotH)
                 fillPath.close()
-                drawPath(fillPath, color = AppColors.MintBright.copy(alpha = 0.16f))
+                drawPath(fillPath, color = c.mint.copy(alpha = if (c.isDark) 0.22f else 0.16f))
                 drawPath(
                     linePath,
-                    color = AppColors.MintBright,
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    color = c.mint,
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
         }
@@ -161,13 +173,13 @@ fun RollingLoudnessChart(
         // Orange dashed threshold line
         val thrY = dbToY(thresholdDbfs)
         drawLine(
-            color = AppColors.Amber,
+            color = c.amber,
             start = Offset(leftPad, thrY),
             end = Offset(size.width - rightPad, thrY),
-            strokeWidth = 1.4.dp.toPx(),
+            strokeWidth = 1.5.dp.toPx(),
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
         )
-        val thrText = "门限 ${AudioMath.formatDbWithUnit(thresholdDbfs, dbMode, calibrationOffset)}"
+        val thrText = "门限 ${AudioMath.formatDbWithUnit(thresholdDbfs, calibrationOffset)}"
         val thrTextW = thrLabelPaint.measureText(thrText)
         drawContext.canvas.nativeCanvas.drawText(
             thrText,
@@ -176,30 +188,29 @@ fun RollingLoudnessChart(
             thrLabelPaint
         )
 
-        // Orange triangle event markers inside the 3-min window
+        // Orange triangle event markers above spikes
         val triSize = 5.dp.toPx()
         events.forEach { ev ->
             val rel = (ev.epochMs - startTimeMs).toFloat() / windowMs.toFloat()
             if (rel in 0f..1f) {
                 val x = leftPad + rel * plotW
-                val y = (dbToY(ev.peakDbfs) - 3.dp.toPx()).coerceIn(topPad + triSize, size.height - bottomPad)
+                val y = (dbToY(ev.peakDbfs) - 4.dp.toPx()).coerceIn(topPad + triSize, size.height - bottomPad)
                 val tri = Path().apply {
                     moveTo(x, y)
                     lineTo(x - triSize, y - triSize * 1.4f)
                     lineTo(x + triSize, y - triSize * 1.4f)
                     close()
                 }
-                drawPath(tri, color = AppColors.Orange)
+                drawPath(tri, color = c.orange)
             }
         }
     }
 }
 
 /**
- * Interactive full-recording waveform for Playback / Edit screen with:
- * - Instant max-pooled peak bars (works smoothly for 8-hour recordings)
- * - Orange triangle event markers
- * - Tap to seek, horizontal drag to scrub playhead OR drag trim selection handles
+ * Dynamic auto-scaled full-recording waveform for Playback / Edit screen.
+ * Uses dB-domain floor-to-peak normalization so quiet footsteps jump clearly off the baseline,
+ * plus an overlaid peak envelope line and draggable playhead / trim selection handles.
  */
 @Composable
 fun InteractiveWaveformView(
@@ -207,24 +218,28 @@ fun InteractiveWaveformView(
     durationMs: Long,
     positionMs: Long,
     events: List<NoiseEvent>,
-    gain: Float,
     selectionStartMs: Long?,
     selectionEndMs: Long?,
     onSeek: (Long) -> Unit,
     onSelectionChange: (Long, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = AppTheme.colors
     val safeDuration = durationMs.coerceAtLeast(1L)
     val hasSelection = selectionStartMs != null && selectionEndMs != null && selectionEndMs > selectionStartMs
     var dragTarget by remember { mutableStateOf(0) } // 0=none, 1=leftHandle, 2=rightHandle, 3=playhead
 
+    val dynamicWindow = remember(peaks) {
+        AudioMath.computeDynamicDbWindowFromPeaks(peaks)
+    }
+
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(144.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.PlotBg)
-            .border(1.dp, AppColors.CardBorder, RoundedCornerShape(10.dp))
+            .height(160.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.plotBg)
+            .border(1.dp, c.cardBorder, RoundedCornerShape(12.dp))
             .pointerInput(safeDuration, selectionStartMs, selectionEndMs) {
                 detectTapGestures { offset ->
                     val pad = 10.dp.toPx()
@@ -280,40 +295,40 @@ fun InteractiveWaveformView(
             }
     ) {
         val padX = 10.dp.toPx()
-        val topPad = 20.dp.toPx()
+        val topPad = 22.dp.toPx()
         val bottomPad = 14.dp.toPx()
         val waveW = (size.width - padX * 2f).coerceAtLeast(1f)
         val waveH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
         val centerY = topPad + waveH / 2f
-        val maxHalfH = waveH * 0.44f
+        val maxHalfH = waveH * 0.45f
 
         // Selection shaded window
         if (hasSelection) {
             val lx = padX + (selectionStartMs!!.toFloat() / safeDuration) * waveW
             val rx = padX + (selectionEndMs!!.toFloat() / safeDuration) * waveW
             drawRect(
-                color = AppColors.Mint.copy(alpha = 0.14f),
+                color = c.mint.copy(alpha = 0.14f),
                 topLeft = Offset(lx, 0f),
                 size = Size((rx - lx).coerceAtLeast(2f), size.height)
             )
         }
 
-        // Subtle center baseline
+        // Center baseline
         drawLine(
-            color = AppColors.GridLine,
+            color = c.gridLine,
             start = Offset(padX, centerY),
             end = Offset(size.width - padX, centerY),
             strokeWidth = 1.dp.toPx()
         )
 
-        // Gain visual scaling so user immediately sees faint footsteps rise with amplification
-        val visualScale = if (gain <= 1.05f) 1f else (1f + (gain - 1f) * 0.16f).coerceAtMost(3.5f)
         val playX = padX + (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f) * waveW
 
         if (peaks.isNotEmpty()) {
-            val bars = 140
+            val bars = 128
             val barStep = waveW / bars
-            val strokeW = (barStep * 0.62f).coerceIn(1.5.dp.toPx(), 4.dp.toPx())
+            val strokeW = (barStep * 0.60f).coerceIn(1.8.dp.toPx(), 4.2.dp.toPx())
+            val envPath = Path()
+
             for (i in 0 until bars) {
                 val pStart = (i * peaks.size) / bars
                 val pEnd = max(pStart + 1, ((i + 1) * peaks.size) / bars).coerceAtMost(peaks.size)
@@ -321,18 +336,19 @@ fun InteractiveWaveformView(
                 for (k in pStart until pEnd) {
                     if (peaks[k] > maxP) maxP = peaks[k]
                 }
-                val scaled = AudioMath.softLimit(maxP * visualScale).coerceIn(0f, 1f)
-                val halfH = max(1.5.dp.toPx(), scaled * maxHalfH)
+                val normH = AudioMath.normalizePeakForDisplay(maxP, dynamicWindow)
+                val halfH = max(2.dp.toPx(), normH * maxHalfH)
                 val x = padX + (i + 0.5f) * barStep
+
                 val inSelection = !hasSelection || (
                     x >= padX + (selectionStartMs!!.toFloat() / safeDuration) * waveW &&
                         x <= padX + (selectionEndMs!!.toFloat() / safeDuration) * waveW
                     )
                 val barColor = when {
-                    x <= playX && inSelection -> AppColors.MintBright
-                    x <= playX -> AppColors.Mint.copy(alpha = 0.5f)
-                    inSelection -> AppColors.WaveUnplayed.copy(alpha = 0.95f)
-                    else -> AppColors.WaveUnplayed.copy(alpha = 0.4f)
+                    x <= playX && inSelection -> c.mint
+                    x <= playX -> c.mint.copy(alpha = 0.4f)
+                    inSelection -> c.waveUnplayed
+                    else -> c.waveUnplayed.copy(alpha = 0.45f)
                 }
                 drawLine(
                     color = barColor,
@@ -341,37 +357,46 @@ fun InteractiveWaveformView(
                     strokeWidth = strokeW,
                     cap = StrokeCap.Round
                 )
+
+                if (i == 0) envPath.moveTo(x, centerY - halfH) else envPath.lineTo(x, centerY - halfH)
             }
+
+            // Crisp top envelope curve so quiet->loud fluctuations read clearly at a glance
+            drawPath(
+                path = envPath,
+                color = c.mintBright.copy(alpha = if (c.isDark) 0.72f else 0.55f),
+                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
         }
 
         // Orange triangle event markers along top edge
-        val triSize = 4.5.dp.toPx()
+        val triSize = 4.8.dp.toPx()
         events.forEach { ev ->
             val ratio = (ev.offsetMs.toFloat() / safeDuration).coerceIn(0f, 1f)
             val ex = padX + ratio * waveW
             val tri = Path().apply {
-                moveTo(ex, topPad - 2.dp.toPx())
-                lineTo(ex - triSize, topPad - 2.dp.toPx() - triSize * 1.6f)
-                lineTo(ex + triSize, topPad - 2.dp.toPx() - triSize * 1.6f)
+                moveTo(ex, topPad - 3.dp.toPx())
+                lineTo(ex - triSize, topPad - 3.dp.toPx() - triSize * 1.55f)
+                lineTo(ex + triSize, topPad - 3.dp.toPx() - triSize * 1.55f)
                 close()
             }
-            drawPath(tri, color = AppColors.Orange)
+            drawPath(tri, color = c.orange)
         }
 
         // Trim handles
         if (hasSelection) {
             val lx = padX + (selectionStartMs!!.toFloat() / safeDuration) * waveW
             val rx = padX + (selectionEndMs!!.toFloat() / safeDuration) * waveW
-            drawLine(AppColors.Amber, Offset(lx, 0f), Offset(lx, size.height), strokeWidth = 2.dp.toPx())
-            drawLine(AppColors.Amber, Offset(rx, 0f), Offset(rx, size.height), strokeWidth = 2.dp.toPx())
+            drawLine(c.amber, Offset(lx, 0f), Offset(lx, size.height), strokeWidth = 2.dp.toPx())
+            drawLine(c.amber, Offset(rx, 0f), Offset(rx, size.height), strokeWidth = 2.dp.toPx())
             drawRoundRect(
-                color = AppColors.Amber,
+                color = c.amber,
                 topLeft = Offset(lx - 5.dp.toPx(), size.height / 2f - 18.dp.toPx()),
                 size = Size(10.dp.toPx(), 36.dp.toPx()),
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
             )
             drawRoundRect(
-                color = AppColors.Amber,
+                color = c.amber,
                 topLeft = Offset(rx - 5.dp.toPx(), size.height / 2f - 18.dp.toPx()),
                 size = Size(10.dp.toPx(), 36.dp.toPx()),
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
@@ -380,14 +405,14 @@ fun InteractiveWaveformView(
 
         // Playhead line
         drawLine(
-            color = Color.White,
+            color = c.playheadColor,
             start = Offset(playX, 0f),
             end = Offset(playX, size.height),
-            strokeWidth = 1.8.dp.toPx()
+            strokeWidth = 2.dp.toPx()
         )
         drawCircle(
-            color = AppColors.MintBright,
-            radius = 4.dp.toPx(),
+            color = c.mint,
+            radius = 4.5.dp.toPx(),
             center = Offset(playX, 5.dp.toPx())
         )
     }

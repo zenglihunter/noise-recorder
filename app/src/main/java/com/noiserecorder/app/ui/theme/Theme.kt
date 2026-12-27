@@ -3,91 +3,184 @@ package com.noiserecorder.app.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-object AppColors {
-    val Background = Color(0xFF111312)
-    val Card = Color(0xFF191C1A)
-    val CardBorder = Color(0xFF262C28)
-    val PlotBg = Color(0xFF0B0D0C)
-    val SurfaceAlt = Color(0xFF212623)
-    val Mint = Color(0xFF2BB68E)
-    val MintBright = Color(0xFF34D399)
-    val MintDim = Color(0xFF1E3A31)
-    val Coral = Color(0xFFE05A47)
-    val CoralDark = Color(0xFFB93F30)
-    val Amber = Color(0xFFF59E0B)
-    val Orange = Color(0xFFFB923C)
-    val OrangeBg = Color(0xFF3D2414)
-    val TextPrimary = Color(0xFFF3F4F6)
-    val TextSecondary = Color(0xFF9CA3AF)
-    val TextMuted = Color(0xFF6B7280)
-    val DangerBg = Color(0xFF3B1B17)
-    val DangerText = Color(0xFFFCA5A5)
-    val WaveUnplayed = Color(0xFF34473F)
-    val GridLine = Color(0xFF1D2320)
-}
-
-private val DarkColors = darkColorScheme(
-    primary = AppColors.Mint,
-    onPrimary = Color(0xFF061611),
-    secondary = AppColors.Amber,
-    onSecondary = Color(0xFF1F1300),
-    background = AppColors.Background,
-    onBackground = AppColors.TextPrimary,
-    surface = AppColors.Card,
-    onSurface = AppColors.TextPrimary,
-    surfaceVariant = AppColors.SurfaceAlt,
-    onSurfaceVariant = AppColors.TextSecondary,
-    outline = AppColors.CardBorder,
-    error = AppColors.Coral,
-    onError = Color.White
+@Immutable
+data class AppPalette(
+    val isDark: Boolean,
+    val background: Color,
+    val card: Color,
+    val cardBorder: Color,
+    val plotBg: Color,
+    val surfaceAlt: Color,
+    val mint: Color,
+    val mintBright: Color,
+    val mintDim: Color,
+    val onMint: Color,
+    val coral: Color,
+    val coralDark: Color,
+    val amber: Color,
+    val orange: Color,
+    val orangeBg: Color,
+    val orangeFg: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val dangerBg: Color,
+    val dangerText: Color,
+    val waveUnplayed: Color,
+    val gridLine: Color,
+    val playheadColor: Color
 )
+
+// Default clean minimalist Light theme (consumer-friendly)
+val LightPalette = AppPalette(
+    isDark = false,
+    background = Color(0xFFF3F6F5),
+    card = Color(0xFFFFFFFF),
+    cardBorder = Color(0xFFE1E8E5),
+    plotBg = Color(0xFFF1F6F4),
+    surfaceAlt = Color(0xFFEDF2F0),
+    mint = Color(0xFF0D9488),
+    mintBright = Color(0xFF0F766E),
+    mintDim = Color(0xFFE3F5F2),
+    onMint = Color(0xFFFFFFFF),
+    coral = Color(0xFFE55347),
+    coralDark = Color(0xFFC63D32),
+    amber = Color(0xFFD97706),
+    orange = Color(0xFFEA580C),
+    orangeBg = Color(0xFFFFF1E6),
+    orangeFg = Color(0xFF9A3412),
+    textPrimary = Color(0xFF111827),
+    textSecondary = Color(0xFF4B5563),
+    textMuted = Color(0xFF8A94A3),
+    dangerBg = Color(0xFFFEECEB),
+    dangerText = Color(0xFFB91C1C),
+    waveUnplayed = Color(0xFFC4D4CF),
+    gridLine = Color(0xFFDFE7E4),
+    playheadColor = Color(0xFF0F172A)
+)
+
+// Night-friendly Dark theme (one-tap switchable)
+val DarkPalette = AppPalette(
+    isDark = true,
+    background = Color(0xFF111312),
+    card = Color(0xFF191C1A),
+    cardBorder = Color(0xFF262C28),
+    plotBg = Color(0xFF0B0D0C),
+    surfaceAlt = Color(0xFF212623),
+    mint = Color(0xFF2BB68E),
+    mintBright = Color(0xFF34D399),
+    mintDim = Color(0xFF1E3A31),
+    onMint = Color(0xFF061611),
+    coral = Color(0xFFE05A47),
+    coralDark = Color(0xFFB93F30),
+    amber = Color(0xFFF59E0B),
+    orange = Color(0xFFFB923C),
+    orangeBg = Color(0xFF3D2414),
+    orangeFg = Color(0xFFFED7AA),
+    textPrimary = Color(0xFFF3F4F6),
+    textSecondary = Color(0xFF9CA3AF),
+    textMuted = Color(0xFF6B7280),
+    dangerBg = Color(0xFF3B1B17),
+    dangerText = Color(0xFFFCA5A5),
+    waveUnplayed = Color(0xFF34473F),
+    gridLine = Color(0xFF1D2320),
+    playheadColor = Color(0xFFFFFFFF)
+)
+
+val LocalAppPalette = staticCompositionLocalOf { LightPalette }
+
+object AppTheme {
+    val colors: AppPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalAppPalette.current
+}
 
 private val AppTypography = Typography(
     displayLarge = TextStyle(
-        fontSize = 48.sp,
+        fontSize = 52.sp,
         fontWeight = FontWeight.Bold,
         fontFeatureSettings = "tnum",
-        letterSpacing = (-1).sp,
-        color = AppColors.TextPrimary
+        letterSpacing = (-1).sp
     ),
     titleLarge = TextStyle(
         fontSize = 20.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = AppColors.TextPrimary
+        fontWeight = FontWeight.SemiBold
     ),
     titleMedium = TextStyle(
         fontSize = 15.sp,
-        fontWeight = FontWeight.Medium,
-        color = AppColors.TextPrimary
+        fontWeight = FontWeight.Medium
     ),
     bodyMedium = TextStyle(
-        fontSize = 14.sp,
-        color = AppColors.TextSecondary
+        fontSize = 14.sp
     ),
     bodySmall = TextStyle(
-        fontSize = 12.sp,
-        color = AppColors.TextMuted
+        fontSize = 12.sp
     ),
     labelMedium = TextStyle(
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
-        fontFamily = FontFamily.SansSerif,
-        color = AppColors.TextPrimary
+        fontFamily = FontFamily.SansSerif
     )
 )
 
 @Composable
-fun NoiseRecorderTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = DarkColors,
-        typography = AppTypography,
-        content = content
-    )
+fun NoiseRecorderTheme(
+    darkTheme: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val palette = if (darkTheme) DarkPalette else LightPalette
+    val colorScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = palette.mint,
+            onPrimary = palette.onMint,
+            secondary = palette.amber,
+            onSecondary = Color(0xFF1F1300),
+            background = palette.background,
+            onBackground = palette.textPrimary,
+            surface = palette.card,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceAlt,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.cardBorder,
+            error = palette.coral,
+            onError = Color.White
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.mint,
+            onPrimary = palette.onMint,
+            secondary = palette.amber,
+            onSecondary = Color.White,
+            background = palette.background,
+            onBackground = palette.textPrimary,
+            surface = palette.card,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceAlt,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.cardBorder,
+            error = palette.coral,
+            onError = Color.White
+        )
+    }
+
+    CompositionLocalProvider(LocalAppPalette provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            content = content
+        )
+    }
 }

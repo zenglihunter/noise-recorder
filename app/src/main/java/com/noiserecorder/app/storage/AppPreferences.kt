@@ -2,17 +2,23 @@ package com.noiserecorder.app.storage
 
 import android.content.Context
 import com.noiserecorder.app.audio.AudioMath
-import com.noiserecorder.app.model.DbDisplayMode
+import com.noiserecorder.app.model.AudioSourcePreference
 
 class AppPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("noise_recorder_prefs", Context.MODE_PRIVATE)
 
-    var dbDisplayMode: DbDisplayMode
+    // Light theme by default for clean consumer experience
+    var darkThemeEnabled: Boolean
+        get() = prefs.getBoolean("dark_theme_enabled", false)
+        set(value) = prefs.edit().putBoolean("dark_theme_enabled", value).apply()
+
+    var audioSourcePreference: AudioSourcePreference
         get() {
-            val raw = prefs.getString("db_display_mode", DbDisplayMode.NEGATIVE_DBFS.name)
-            return runCatching { DbDisplayMode.valueOf(raw ?: "") }.getOrDefault(DbDisplayMode.NEGATIVE_DBFS)
+            val raw = prefs.getString("audio_source_pref", AudioSourcePreference.AUTO_UNPROCESSED.name)
+            return runCatching { AudioSourcePreference.valueOf(raw ?: "") }
+                .getOrDefault(AudioSourcePreference.AUTO_UNPROCESSED)
         }
-        set(value) = prefs.edit().putString("db_display_mode", value.name).apply()
+        set(value) = prefs.edit().putString("audio_source_pref", value.name).apply()
 
     var calibrationOffsetDb: Float
         get() = prefs.getFloat("calibration_offset_db", 0f)
@@ -29,14 +35,14 @@ class AppPreferences(context: Context) {
             .apply()
 
     var monitorGain: Float
-        get() = prefs.getFloat("monitor_gain", 1f)
+        get() = prefs.getFloat("monitor_gain", AudioMath.DEFAULT_PLAYBACK_GAIN)
             .coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN)
         set(value) = prefs.edit()
             .putFloat("monitor_gain", value.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN))
             .apply()
 
     var playbackGain: Float
-        get() = prefs.getFloat("playback_gain", 1f)
+        get() = prefs.getFloat("playback_gain", AudioMath.DEFAULT_PLAYBACK_GAIN)
             .coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN)
         set(value) = prefs.edit()
             .putFloat("playback_gain", value.coerceIn(AudioMath.MIN_GAIN, AudioMath.MAX_GAIN))

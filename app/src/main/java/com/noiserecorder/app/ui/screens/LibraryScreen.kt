@@ -50,14 +50,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noiserecorder.app.audio.AudioMath
-import com.noiserecorder.app.model.DbDisplayMode
 import com.noiserecorder.app.model.RecordingMeta
-import com.noiserecorder.app.ui.theme.AppColors
+import com.noiserecorder.app.ui.theme.AppTheme
 
 @Composable
 fun LibraryScreen(
     recordings: List<RecordingMeta>,
-    dbMode: DbDisplayMode,
     calibrationOffset: Float,
     availableBytes: Long,
     onOpenRecording: (RecordingMeta) -> Unit,
@@ -67,6 +65,7 @@ fun LibraryScreen(
     onGoToRecord: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = AppTheme.colors
     var renameTarget by remember { mutableStateOf<RecordingMeta?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<RecordingMeta?>(null) }
@@ -77,7 +76,7 @@ fun LibraryScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = 16.dp)
     ) {
         if (recordings.isEmpty()) {
             Box(
@@ -93,18 +92,18 @@ fun LibraryScreen(
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        tint = AppColors.TextMuted,
-                        modifier = Modifier.size(48.dp)
+                        tint = c.textMuted,
+                        modifier = Modifier.size(52.dp)
                     )
-                    Text("暂无录音记录", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = AppColors.TextSecondary)
-                    Text("去录音页点击「开始录音」即可留证", fontSize = 13.sp, color = AppColors.TextMuted)
+                    Text("还没有录音记录", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textSecondary)
+                    Text("回到录音页点「开始录音」即可记录", fontSize = 13.sp, color = c.textMuted)
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = onGoToRecord,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AppColors.Mint,
-                            contentColor = Color(0xFF061611)
+                            containerColor = c.mint,
+                            contentColor = c.onMint
                         )
                     ) {
                         Text("去录音", fontWeight = FontWeight.SemiBold)
@@ -120,7 +119,6 @@ fun LibraryScreen(
                 items(recordings, key = { it.id }) { rec ->
                     RecordingCard(
                         meta = rec,
-                        dbMode = dbMode,
                         calibrationOffset = calibrationOffset,
                         onOpen = { onOpenRecording(rec) },
                         onRenameClick = {
@@ -134,7 +132,7 @@ fun LibraryScreen(
             }
         }
 
-        // Compact storage summary footer
+        // Storage summary footer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -144,33 +142,32 @@ fun LibraryScreen(
             Text(
                 text = "共 ${recordings.size} 条 · 已占 ${AudioMath.formatFileSize(totalBytes)}",
                 fontSize = 11.sp,
-                color = AppColors.TextMuted
+                color = c.textMuted
             )
             Text(
                 text = "可用 ${AudioMath.formatFileSize(availableBytes)}（≈${String.format("%.1f", estHoursLeft)}h）",
                 fontSize = 11.sp,
-                color = AppColors.TextMuted
+                color = c.textMuted
             )
         }
     }
 
-    // Rename dialog
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            containerColor = AppColors.Card,
-            title = { Text("重命名录音", color = AppColors.TextPrimary, fontSize = 17.sp) },
+            containerColor = c.card,
+            title = { Text("重命名录音", color = c.textPrimary, fontSize = 17.sp) },
             text = {
                 OutlinedTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AppColors.Mint,
-                        unfocusedBorderColor = AppColors.CardBorder,
-                        focusedTextColor = AppColors.TextPrimary,
-                        unfocusedTextColor = AppColors.TextPrimary,
-                        cursorColor = AppColors.MintBright
+                        focusedBorderColor = c.mint,
+                        unfocusedBorderColor = c.cardBorder,
+                        focusedTextColor = c.textPrimary,
+                        unfocusedTextColor = c.textPrimary,
+                        cursorColor = c.mint
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -180,27 +177,26 @@ fun LibraryScreen(
                     onRenameRecording(target, renameInput)
                     renameTarget = null
                 }) {
-                    Text("保存", color = AppColors.MintBright, fontWeight = FontWeight.SemiBold)
+                    Text("保存", color = c.mintBright, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) {
-                    Text("取消", color = AppColors.TextMuted)
+                    Text("取消", color = c.textMuted)
                 }
             }
         )
     }
 
-    // Delete secondary confirmation dialog
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            containerColor = AppColors.Card,
-            title = { Text("确认删除录音？", color = AppColors.TextPrimary, fontSize = 17.sp) },
+            containerColor = c.card,
+            title = { Text("确认删除录音？", color = c.textPrimary, fontSize = 17.sp) },
             text = {
                 Text(
                     text = "将永久删除「${target.displayName}」（${AudioMath.formatFileSize(target.totalBytes)}），无法恢复。",
-                    color = AppColors.TextSecondary,
+                    color = c.textSecondary,
                     fontSize = 14.sp
                 )
             },
@@ -209,12 +205,12 @@ fun LibraryScreen(
                     onDeleteRecording(target)
                     deleteTarget = null
                 }) {
-                    Text("删除", color = AppColors.Coral, fontWeight = FontWeight.Bold)
+                    Text("删除", color = c.coral, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) {
-                    Text("取消", color = AppColors.TextMuted)
+                    Text("取消", color = c.textMuted)
                 }
             }
         )
@@ -224,21 +220,21 @@ fun LibraryScreen(
 @Composable
 private fun RecordingCard(
     meta: RecordingMeta,
-    dbMode: DbDisplayMode,
     calibrationOffset: Float,
     onOpen: () -> Unit,
     onRenameClick: () -> Unit,
     onShareClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val c = AppTheme.colors
     var menuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(AppColors.Card)
-            .border(1.dp, AppColors.CardBorder, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.card)
+            .border(1.dp, c.cardBorder, RoundedCornerShape(16.dp))
             .clickable { onOpen() }
             .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)
     ) {
@@ -253,17 +249,17 @@ private fun RecordingCard(
                         text = meta.displayName,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = AppColors.TextPrimary,
+                        color = c.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (meta.isRecovered) {
                         Spacer(modifier = Modifier.width(6.dp))
-                        StatusPill("已恢复", AppColors.Amber, AppColors.OrangeBg)
+                        StatusPill("已恢复", c.orangeFg, c.orangeBg)
                     } else if (meta.isLowStorageStopped) {
                         Spacer(modifier = Modifier.width(6.dp))
-                        StatusPill("空间不足", AppColors.DangerText, AppColors.DangerBg)
+                        StatusPill("空间不足", c.dangerText, c.dangerBg)
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
@@ -271,7 +267,7 @@ private fun RecordingCard(
                     text = AudioMath.formatFullDateTime(meta.startEpochMs),
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = AppColors.TextMuted
+                    color = c.textMuted
                 )
             }
 
@@ -280,33 +276,33 @@ private fun RecordingCard(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "更多操作",
-                        tint = AppColors.TextSecondary
+                        tint = c.textSecondary
                     )
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    containerColor = AppColors.SurfaceAlt
+                    containerColor = c.card
                 ) {
                     DropdownMenuItem(
-                        text = { Text("重命名", color = AppColors.TextPrimary) },
-                        leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null, tint = AppColors.TextSecondary) },
+                        text = { Text("重命名", color = c.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null, tint = c.textSecondary) },
                         onClick = {
                             menuExpanded = false
                             onRenameClick()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("系统分享", color = AppColors.TextPrimary) },
-                        leadingIcon = { Icon(Icons.Rounded.Share, null, tint = AppColors.MintBright) },
+                        text = { Text("系统分享", color = c.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Share, null, tint = c.mintBright) },
                         onClick = {
                             menuExpanded = false
                             onShareClick()
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("删除", color = AppColors.Coral) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = AppColors.Coral) },
+                        text = { Text("删除", color = c.coral) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = c.coral) },
                         onClick = {
                             menuExpanded = false
                             onDeleteClick()
@@ -322,17 +318,17 @@ private fun RecordingCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(end = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             MetaChip("时长", AudioMath.formatDuration(meta.durationMs))
             MetaChip(
-                "峰值",
+                "峰值(估算)",
                 if (meta.peakDbfs <= AudioMath.MIN_DBFS + 0.5f) "--"
-                else AudioMath.formatDbWithUnit(meta.peakDbfs, dbMode, calibrationOffset),
+                else AudioMath.formatDbWithUnit(meta.peakDbfs, calibrationOffset),
                 accent = true
             )
-            MetaChip("事件", "${meta.eventCount} 条")
+            MetaChip("事件", "${meta.eventCount} 次")
             MetaChip("大小", AudioMath.formatFileSize(meta.totalBytes))
         }
 
@@ -341,7 +337,7 @@ private fun RecordingCard(
             Text(
                 text = "备注：${meta.note}",
                 fontSize = 11.sp,
-                color = AppColors.MintBright,
+                color = c.mintBright,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -351,13 +347,14 @@ private fun RecordingCard(
 
 @Composable
 private fun MetaChip(label: String, value: String, accent: Boolean = false) {
+    val c = AppTheme.colors
     Column {
-        Text(text = label, fontSize = 10.sp, color = AppColors.TextMuted)
+        Text(text = label, fontSize = 10.sp, color = c.textMuted)
         Text(
             text = value,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
-            color = if (accent) AppColors.MintBright else AppColors.TextPrimary
+            color = if (accent) c.mintBright else c.textPrimary
         )
     }
 }

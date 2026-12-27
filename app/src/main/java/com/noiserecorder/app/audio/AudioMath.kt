@@ -1,12 +1,12 @@
 package com.noiserecorder.app.audio
 
-import com.noiserecorder.app.model.DbDisplayMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.tanh
 
@@ -18,12 +18,19 @@ object AudioMath {
     const val POSITIVE_MAX = 120f
     const val MIN_CALIBRATION = -20f
     const val MAX_CALIBRATION = 20f
+
     const val MIN_GAIN = 1f
-    const val MAX_GAIN = 20f
+    const val MAX_GAIN = 50f
+    const val DEFAULT_PLAYBACK_GAIN = 10f
 
     const val MIN_THRESHOLD_DBFS = -65f
     const val MAX_THRESHOLD_DBFS = -3f
     const val DEFAULT_THRESHOLD_DBFS = -33f
+
+    data class DynamicDbWindow(
+        val minDbfs: Float,
+        val maxDbfs: Float
+    )
 
     /**
      * Compute peak amplitude in [0..32768] over a PCM 16-bit buffer slice.
@@ -39,7 +46,7 @@ object AudioMath {
     }
 
     /**
-     * Convert normalized peak amplitude [0..1] or raw 16-bit peak [0..32768] to dBFS in [-90, 0].
+     * Convert raw 16-bit peak [0..32768] to internal dBFS in [-90, 0].
      */
     fun peakToDbfs(peak16Bit: Int): Float {
         if (peak16Bit <= 0) return MIN_DBFS
@@ -49,45 +56,94 @@ object AudioMath {
     }
 
     /**
-     * Convert raw dBFS to the currently selected display value.
-     * Positive mode uses the exact formula: clamp(dBFS + 95 + calibrationOffset, 25, 120).
+     * Converts internal dBFS to consumer-friendly positive estimated dB:
+     * clamp(dBFS + 95 + calibrationOffset, 25, 120).
+     * Negative dBFS is never shown in the UI.
      */
-    fun toDisplayDb(
-        dbfs: Float,
-        mode: DbDisplayMode,
-        calibrationOffset: Float = 0f
-    ): Float {
+    fun toPositiveDb(dbfs: Float, calibrationOffset: Float = 0f): Float {
         val clamped = dbfs.coerceIn(MIN_DBFS, MAX_DBFS)
-        return when (mode) {
-            DbDisplayMode.NEGATIVE_DBFS -> clamped
-            DbDisplayMode.POSITIVE_ESTIMATED -> {
-                val cal = calibrationOffset.coerceIn(MIN_CALIBRATION, MAX_CALIBRATION)
-                (clamped + POSITIVE_OFFSET_BASE + cal).coerceIn(POSITIVE_MIN, POSITIVE_MAX)
-            }
-        }
+        val cal = calibrationOffset.coerceIn(MIN_CALIBRATION, MAX_CALIBRATION)
+        return (clamped + POSITIVE_OFFSET_BASE + cal).coerceIn(POSITIVE_MIN, POSITIVE_MAX)
     }
 
-    fun formatDbNumber(
-        dbfs: Float,
-        mode: DbDisplayMode,
-        calibrationOffset: Float = 0f
-    ): String {
-        return toDisplayDb(dbfs, mode, calibrationOffset).roundToInt().toString()
+    fun formatDbNumber(dbfs: Float, calibrationOffset: Float = 0f): String {
+        return toPositiveDb(dbfs, calibrationOffset).roundToInt().toString()
     }
 
-    fun formatDbWithUnit(
-        dbfs: Float,
-        mode: DbDisplayMode,
-        calibrationOffset: Float = 0f
-    ): String {
-        return "${formatDbNumber(dbfs, mode, calibrationOffset)} dB"
+    fun formatDbWithUnit(dbfs: Float, calibrationOffset: Float = 0f): String {
+        return "${formatDbNumber(dbfs, calibrationOffset)} dB"
     }
 
     /**
-     * Soft limiter after linear gain amplification.
-     * Linear up to 0.72 so boosted faint footsteps stay crisp and accurate;
-     * smooth C1-continuous tanh knee above 0.72 asymptotically capped below 0.99
-     * so 20x playback never wraps or harshly clips.
+     * Computes an auto-scaled dBFS window [minDbfs, maxDbfs] from a peak envelope array [0..1]
+     * so faint upstairs footsteps rise boldly above the quiet bedroom noise floor
+     * in both the app waveform and exported MP4 videos.
+     */
+    fun computeDynamicDbWindowFromPeaks(peaks: FloatArray): DynamicDbWindow {
+        if (peaks.isEmpty()) return DynamicDbWindow(-68f, -24f)
+        val dbs = FloatArray(peaks.size) { i ->
+            peakToDbfs((peaks[i].coerceIn(0f, 1f) * 32767f).roundToInt())
+        }
+        dbs.sort()
+        val floorIdx = (dbs.size * 0.12f).toInt().coerceIn(0, dbs.lastIndex)
+        val ceilIdx = (dbs.size * 0.995f).toInt().coerceIn(floorIdx, dbs.lastIndex)
+        val floorDb = dbs[floorIdx].coerceIn(-80f, -15f)
+        // Enforce at least 18 dB dynamic span so pure room silence stays calm near baseline
+        val rawPeakDb = max(dbs.last(), dbs[ceilIdx])
+        val minDisplay = (floorDb - 2.5f).coerceAtLeast(-84f)
+        val maxDisplay = max(rawPeakDb + 2f, minDisplay + 18f).coerceAtMost(0f)
+        return DynamicDbWindow(minDbfs = minDisplay, maxDbfs = maxDisplay)
+    }
+
+    /**
+     * Computes an auto-scaled dBFS window for the live rolling loudness curve,
+     * keeping the orange threshold line cleanly visible while magnifying quiet spikes.
+     */
+    fun computeDynamicRollingWindow(dbfsValues: List<Float>, thresholdDbfs: Float): DynamicDbWindow {
+        if (dbfsValues.isEmpty()) {
+            val minD = (thresholdDbfs - 22f).coerceAtLeast(-78f)
+            val maxD = (thresholdDbfs + 20f).coerceAtMost(0f)
+            return DynamicDbWindow(minD, max(maxD, minD + 24f))
+        }
+        val sorted = dbfsValues.sorted()
+        val floorDb = sorted[(sorted.size * 0.12f).toInt().coerceIn(0, sorted.lastIndex)]
+        val peakDb = sorted.last()
+        val minDisplay = minOf(floorDb - 3f, thresholdDbfs - 14f).coerceAtLeast(-82f)
+        val maxDisplay = maxOf(peakDb + 5f, thresholdDbfs + 14f, minDisplay + 22f).coerceAtMost(0f)
+        return DynamicDbWindow(minDisplay, maxDisplay)
+    }
+
+    /**
+     * Maps a linear peak [0..1] into a dramatic visual height [0.05..1.0] inside [window]
+     * using dB-domain normalization plus subtle contrast curve so quiet spikes pop clearly.
+     */
+    fun normalizePeakForDisplay(linearPeak: Float, window: DynamicDbWindow): Float {
+        val db = peakToDbfs((linearPeak.coerceIn(0f, 1f) * 32767f).roundToInt())
+        val span = (window.maxDbfs - window.minDbfs).coerceAtLeast(1f)
+        val linearNorm = ((db - window.minDbfs) / span).coerceIn(0f, 1f)
+        val contrasted = linearNorm.toDouble().pow(1.30).toFloat()
+        return contrasted.coerceIn(0.05f, 1f)
+    }
+
+    /**
+     * Suggests an ideal initial playback amplification factor based on recording peak loudness.
+     */
+    fun suggestPlaybackGain(peakDbfs: Float): Float {
+        return when {
+            peakDbfs <= -45f -> 40f
+            peakDbfs <= -36f -> 30f
+            peakDbfs <= -28f -> 20f
+            peakDbfs <= -20f -> 12f
+            peakDbfs <= -12f -> 6f
+            peakDbfs <= -6f -> 3f
+            else -> 1f
+        }.coerceIn(MIN_GAIN, MAX_GAIN)
+    }
+
+    /**
+     * Soft limiter after linear gain amplification (supports up to 50x cleanly).
+     * Linear below 0.72 so amplified faint footsteps stay faithful;
+     * smooth C1-continuous tanh knee above 0.72 capped below 0.99 to prevent harsh clipping.
      */
     fun softLimit(boostedNormalized: Float): Float {
         val absVal = abs(boostedNormalized)

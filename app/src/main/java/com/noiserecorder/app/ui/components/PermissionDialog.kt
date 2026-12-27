@@ -14,43 +14,43 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.noiserecorder.app.ui.theme.AppColors
+import com.noiserecorder.app.ui.theme.AppTheme
 
 @Composable
 fun PermissionRationaleDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val c = AppTheme.colors
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "权限用途说明（完全离线）",
+                text = "授权后即可直接录音",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = AppColors.TextPrimary
+                color = c.textPrimary
             )
-            PermLine("麦克风（录音）", "原始采集环境声音，用于保存噪音取证录音。")
-            PermLine("通知", "锁屏和后台常驻显示已录时长、峰值与停止按钮。")
-            PermLine("前台服务（麦克风）", "息屏、锁屏、切后台时持续录音不被中断。")
-            PermLine("唤醒锁", "整夜锁屏录音时防止 CPU 休眠导致断录。")
+            PermLine("麦克风（录音）", "采集楼上环境声音，保存原始无损记录。")
+            PermLine("通知", "锁屏和后台常驻显示已录时长与停止按钮。")
+            PermLine("前台服务（麦克风）", "息屏、锁屏、切后台时持续录音不中断。")
+            PermLine("唤醒锁", "整夜锁屏录音时防止系统休眠断录。")
 
             Text(
-                text = "本应用不申请网络权限，无账号、无上传、无广告。",
+                text = "完全离线运行：不申请网络权限，无账号、无上传、无广告。",
                 fontSize = 12.sp,
-                color = AppColors.MintBright
+                color = c.mintBright
             )
 
             Button(
@@ -58,17 +58,17 @@ fun PermissionRationaleDialog(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AppColors.Mint,
-                    contentColor = Color(0xFF061611)
+                    containerColor = c.mint,
+                    contentColor = c.onMint
                 )
             ) {
-                Text("授予必需权限", fontWeight = FontWeight.SemiBold)
+                Text("允许并开始使用", fontWeight = FontWeight.SemiBold)
             }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("稍后再说", color = AppColors.TextMuted)
+                Text("稍后再说", color = c.textMuted)
             }
         }
     }
@@ -76,14 +76,15 @@ fun PermissionRationaleDialog(
 
 @Composable
 private fun PermLine(title: String, desc: String) {
+    val c = AppTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.PlotBg)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.plotBg)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary)
-        Text(text = desc, fontSize = 12.sp, color = AppColors.TextSecondary)
+        Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+        Text(text = desc, fontSize = 12.sp, color = c.textSecondary)
     }
 }

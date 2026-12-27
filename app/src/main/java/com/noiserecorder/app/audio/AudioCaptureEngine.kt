@@ -13,11 +13,13 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import com.noiserecorder.app.model.AudioDiagnostics
+import com.noiserecorder.app.model.AudioSourcePreference
 
 /**
- * Probes the best raw AudioRecord source (UNPROCESSED -> VOICE_RECOGNITION -> MIC)
- * and sample rate (48 kHz -> 44.1 kHz), explicitly disables NS / AEC / AGC AudioEffects,
- * and manages optional live headphone monitoring with soft limiter.
+ * Probes AudioRecord according to user preference (default UNPROCESSED -> VOICE_RECOGNITION -> MIC;
+ * optional MIC-first or VOICE_RECOGNITION-first for louder hardware preamp gain),
+ * picks 48 kHz -> 44.1 kHz, explicitly disables NS / AEC / AGC AudioEffects,
+ * and manages optional live headphone monitoring with soft limiter up to 50x.
  */
 class AudioCaptureEngine(private val context: Context) {
 
@@ -66,10 +68,15 @@ class AudioCaptureEngine(private val context: Context) {
         }
     }
 
-    fun probeDiagnosticsOnly(): AudioDiagnostics {
+    fun probeDiagnosticsOnly(preference: AudioSourcePreference = AudioSourcePreference.AUTO_UNPROCESSED): AudioDiagnostics {
         val propSupported = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        val hint = when (preference) {
+            AudioSourcePreference.AUTO_UNPROCESSED -> if (propSupported) "UNPROCESSED (支持)" else "待启动实测 (UNPROCESSED优先)"
+            AudioSourcePreference.HIGH_SENSITIVITY_MIC -> "MIC（高灵敏度偏好）"
+            AudioSourcePreference.VOICE_RECOGNITION -> "VOICE_RECOGNITION（平衡偏好）"
+        }
         return AudioDiagnostics(
-            audioSourceName = if (propSupported) "UNPROCESSED (支持)" else "待启动实测 (UNPROCESSED→VOICE_RECOGNITION→MIC)",
+            audioSourceName = hint,
             unprocessedPropertySupported = propSupported,
             sampleRate = probeSampleRateSupport(),
             channelLabel = "单声道 PCM 16-bit",
@@ -87,13 +94,25 @@ class AudioCaptureEngine(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun openRecorder(): OpenedRecorder {
+    fun openRecorder(preference: AudioSourcePreference = AudioSourcePreference.AUTO_UNPROCESSED): OpenedRecorder {
         val propSupported = audioManager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
-        val sourceCandidates = listOf(
-            MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED",
-            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
-            MediaRecorder.AudioSource.MIC to "MIC"
-        )
+        val sourceCandidates = when (preference) {
+            AudioSourcePreference.AUTO_UNPROCESSED -> listOf(
+                MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED",
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+                MediaRecorder.AudioSource.MIC to "MIC"
+            )
+            AudioSourcePreference.HIGH_SENSITIVITY_MIC -> listOf(
+                MediaRecorder.AudioSource.MIC to "MIC",
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+                MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED"
+            )
+            AudioSourcePreference.VOICE_RECOGNITION -> listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+                MediaRecorder.AudioSource.MIC to "MIC",
+                MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED"
+            )
+        }
         val rateCandidates = listOf(48000, 44100)
 
         var lastError: Throwable? = null
@@ -106,7 +125,7 @@ class AudioCaptureEngine(private val context: Context) {
                 )
                 if (minBuf <= 0) continue
 
-                val bufferSize = maxOf(minBuf * 4, rate * 2 / 5) // >= 200ms ring buffer
+                val bufferSize = maxOf(minBuf * 4, rate * 2 / 5)
                 val record = try {
                     AudioRecord(
                         srcId,

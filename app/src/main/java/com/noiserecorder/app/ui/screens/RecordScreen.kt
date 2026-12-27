@@ -1,5 +1,6 @@
 package com.noiserecorder.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,11 +21,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +38,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,21 +51,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noiserecorder.app.audio.AudioMath
-import com.noiserecorder.app.model.DbDisplayMode
 import com.noiserecorder.app.model.LiveRecordingSnapshot
 import com.noiserecorder.app.model.NoiseEvent
 import com.noiserecorder.app.model.RecordingState
 import com.noiserecorder.app.ui.components.RollingLoudnessChart
-import com.noiserecorder.app.ui.theme.AppColors
+import com.noiserecorder.app.ui.theme.AppTheme
 import kotlin.math.roundToInt
 
+/**
+ * Effortless consumer-first Recording screen:
+ * Open app -> tap big red Record button immediately with zero configuration required.
+ * Shows positive estimated dB only, auto-scaled spiky loudness curve, and noise event log.
+ * Threshold & live headphone monitoring live inside a collapsed "更多调节" panel.
+ */
 @Composable
 fun RecordScreen(
     snapshot: LiveRecordingSnapshot,
-    dbMode: DbDisplayMode,
     calibrationOffset: Float,
-    onToggleDbMode: () -> Unit,
-    onCalibrationChange: (Float) -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onResumeRecording: () -> Unit,
@@ -70,18 +79,19 @@ fun RecordScreen(
     onEventClick: (NoiseEvent) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = AppTheme.colors
     val isRecording = snapshot.state == RecordingState.RECORDING
     val isPaused = snapshot.state == RecordingState.PAUSED_INTERRUPTED
+    var showAdvanced by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = 16.dp)
             .padding(bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Interruption or storage warning banners (shown only when triggered)
         snapshot.storageWarningMessage?.let { msg ->
             AlertBanner(text = msg, isError = true)
         }
@@ -89,90 +99,57 @@ fun RecordScreen(
             AlertBanner(text = msg, isError = false)
         }
 
-        // Big readout card (matches web demo screenshot)
+        // Clean Hero Readout Card (positive estimated dB only, zero toggle clutter)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
-                .padding(16.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                // Left: Big dB number + mode toggle pill
+                // Left: Big positive dB readout + subtle "估算参考" badge
                 Column {
                     Row(verticalAlignment = Alignment.Bottom) {
                         val readoutText = if (snapshot.hasLiveReading && isRecording) {
-                            AudioMath.formatDbNumber(snapshot.currentDbfs, dbMode, calibrationOffset)
+                            AudioMath.formatDbNumber(snapshot.currentDbfs, calibrationOffset)
                         } else {
                             "--"
                         }
                         Text(
                             text = readoutText,
-                            fontSize = 52.sp,
+                            fontSize = 54.sp,
                             fontWeight = FontWeight.Bold,
-                            color = AppColors.TextPrimary,
-                            lineHeight = 54.sp,
+                            color = c.textPrimary,
+                            lineHeight = 56.sp,
                             letterSpacing = (-1).sp
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "dB",
                             fontSize = 18.sp,
-                            color = AppColors.TextSecondary,
-                            modifier = Modifier.padding(bottom = 8.dp)
+                            color = c.textSecondary,
+                            modifier = Modifier.padding(bottom = 9.dp)
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(AppColors.SurfaceAlt)
-                                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(20.dp))
-                                .clickable { onToggleDbMode() }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (dbMode == DbDisplayMode.NEGATIVE_DBFS) "负分贝" else "正分贝",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = AppColors.TextPrimary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.SwapHoriz,
-                                contentDescription = "切换分贝模式",
-                                tint = AppColors.MintBright,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-
-                        if (dbMode == DbDisplayMode.POSITIVE_ESTIMATED) {
-                            Text(
-                                text = "估算·未校准",
-                                fontSize = 11.sp,
-                                color = AppColors.Amber,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(AppColors.OrangeBg)
-                                    .padding(horizontal = 6.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "估算值 · 未校准",
+                        fontSize = 11.sp,
+                        color = c.orangeFg,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(c.orangeBg)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
                 }
 
-                // Right: Session Peak (tap to reset) + Exceed count
+                // Right: Peak (tap to reset) + Trigger count
                 Column(horizontalAlignment = Alignment.End) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -181,71 +158,37 @@ fun RecordScreen(
                             .clickable { onResetPeak() }
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        Text(
-                            text = "本次峰值",
-                            fontSize = 12.sp,
-                            color = AppColors.TextSecondary
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("本次峰值", fontSize = 12.sp, color = c.textSecondary)
+                        Spacer(modifier = Modifier.width(3.dp))
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "重置峰值",
-                            tint = AppColors.TextMuted,
+                            tint = c.textMuted,
                             modifier = Modifier.size(14.dp)
                         )
                     }
                     val peakText = if (snapshot.sessionPeakDbfs <= AudioMath.MIN_DBFS + 0.5f) {
                         "-- dB"
                     } else {
-                        AudioMath.formatDbWithUnit(snapshot.sessionPeakDbfs, dbMode, calibrationOffset)
+                        AudioMath.formatDbWithUnit(snapshot.sessionPeakDbfs, calibrationOffset)
                     }
                     Text(
                         text = peakText,
-                        fontSize = 24.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
+                        color = c.mintBright
                     )
                     Text(
-                        text = "超过 ${snapshot.events.size} 次",
+                        text = "记录噪音 ${snapshot.events.size} 次",
                         fontSize = 12.sp,
-                        color = AppColors.TextMuted
+                        color = c.textMuted
                     )
                 }
             }
 
-            // Optional ±20 calibration slider shown ONLY in positive estimated mode
-            if (dbMode == DbDisplayMode.POSITIVE_ESTIMATED) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("校准偏移", fontSize = 12.sp, color = AppColors.TextSecondary)
-                    val sign = if (calibrationOffset >= 0f) "+" else ""
-                    Text(
-                        text = "${sign}${calibrationOffset.roundToInt()} dB",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AppColors.Amber
-                    )
-                }
-                Slider(
-                    value = calibrationOffset,
-                    onValueChange = { onCalibrationChange(it.roundToInt().toFloat()) },
-                    valueRange = AudioMath.MIN_CALIBRATION..AudioMath.MAX_CALIBRATION,
-                    colors = SliderDefaults.colors(
-                        thumbColor = AppColors.Amber,
-                        activeTrackColor = AppColors.Amber,
-                        inactiveTrackColor = AppColors.SurfaceAlt
-                    ),
-                    modifier = Modifier.height(28.dp)
-                )
-            }
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Status row with dot + real clock start time
+            // Recording status line
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -253,9 +196,9 @@ fun RecordScreen(
                         .clip(CircleShape)
                         .background(
                             when {
-                                isRecording -> AppColors.Coral
-                                isPaused -> AppColors.Amber
-                                else -> AppColors.TextMuted
+                                isRecording -> c.coral
+                                isPaused -> c.amber
+                                else -> c.textMuted
                             }
                         )
                 )
@@ -266,18 +209,18 @@ fun RecordScreen(
                         "录音中 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)} · $started 开始"
                     }
                     isPaused -> "已暂停 ${AudioMath.formatDurationAlwaysHours(snapshot.elapsedMs)}"
-                    else -> "已停止"
+                    else -> "点下方按钮直接开始录音"
                 }
                 Text(
                     text = statusText,
                     fontSize = 13.sp,
-                    color = if (isRecording) AppColors.TextPrimary else AppColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace
+                    color = if (isRecording) c.textPrimary else c.textSecondary,
+                    fontFamily = if (isRecording || isPaused) FontFamily.Monospace else FontFamily.SansSerif
                 )
             }
         }
 
-        // Big primary recording action button
+        // Big Friendly Primary CTA Button
         if (isPaused) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -287,11 +230,11 @@ fun RecordScreen(
                     onClick = onResumeRecording,
                     modifier = Modifier
                         .weight(1f)
-                        .height(58.dp),
-                    shape = RoundedCornerShape(14.dp),
+                        .height(60.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.Mint,
-                        contentColor = Color(0xFF061611)
+                        containerColor = c.mint,
+                        contentColor = c.onMint
                     )
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -302,16 +245,16 @@ fun RecordScreen(
                     onClick = onStopRecording,
                     modifier = Modifier
                         .weight(1f)
-                        .height(58.dp),
-                    shape = RoundedCornerShape(14.dp),
+                        .height(60.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.Coral,
+                        containerColor = c.coral,
                         contentColor = Color.White
                     )
                 ) {
                     Icon(Icons.Rounded.Stop, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("停止并保存", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("停止并查看", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
             }
         } else {
@@ -319,10 +262,10 @@ fun RecordScreen(
                 onClick = { if (isRecording) onStopRecording() else onStartRecording() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp),
-                shape = RoundedCornerShape(14.dp),
+                    .height(62.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecording) AppColors.CoralDark else AppColors.Coral,
+                    containerColor = if (isRecording) c.coralDark else c.coral,
                     contentColor = Color.White
                 ),
                 contentPadding = PaddingValues(0.dp)
@@ -334,20 +277,20 @@ fun RecordScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isRecording) "停止录音并查看" else "开始录音",
+                    text = if (isRecording) "停止录音并回放" else "开始录音",
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
 
-        // Rolling 3-minute loudness history curve card (NO top waveform per requirements!)
+        // Prominent Auto-Scaled Rolling Loudness Curve
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -355,115 +298,25 @@ fun RecordScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("音量曲线", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
-                Text("最近 3 分钟", fontSize = 11.sp, color = AppColors.TextMuted)
+                Text("声音波动曲线", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text("自动放大起伏 · 最近 3 分钟", fontSize = 11.sp, color = c.textMuted)
             }
             Spacer(modifier = Modifier.height(10.dp))
             RollingLoudnessChart(
                 points = snapshot.rollingPoints,
                 events = snapshot.events,
                 thresholdDbfs = snapshot.thresholdDbfs,
-                dbMode = dbMode,
                 calibrationOffset = calibrationOffset
             )
         }
 
-        // Threshold + Live Monitor Sliders Card
+        // Noise Events Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Event threshold slider
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("事件标记线", fontSize = 14.sp, color = AppColors.TextPrimary)
-                Text(
-                    text = AudioMath.formatDbWithUnit(snapshot.thresholdDbfs, dbMode, calibrationOffset),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.MintBright
-                )
-            }
-            Slider(
-                value = snapshot.thresholdDbfs,
-                onValueChange = { onThresholdChange(it.roundToInt().toFloat()) },
-                valueRange = AudioMath.MIN_THRESHOLD_DBFS..AudioMath.MAX_THRESHOLD_DBFS,
-                colors = SliderDefaults.colors(
-                    thumbColor = AppColors.MintBright,
-                    activeTrackColor = AppColors.Mint,
-                    inactiveTrackColor = AppColors.SurfaceAlt
-                ),
-                modifier = Modifier.height(30.dp)
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            // Optional Live Monitor toggle + gain slider (default OFF)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "监听放大（不影响录音文件）",
-                    fontSize = 14.sp,
-                    color = AppColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${snapshot.monitorGain.roundToInt()}×",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.MintBright,
-                    modifier = Modifier.padding(end = 10.dp)
-                )
-                Switch(
-                    checked = snapshot.monitorEnabled,
-                    onCheckedChange = onMonitorEnabledChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF061611),
-                        checkedTrackColor = AppColors.MintBright,
-                        uncheckedThumbColor = AppColors.TextMuted,
-                        uncheckedTrackColor = AppColors.SurfaceAlt
-                    )
-                )
-            }
-
-            if (snapshot.speakerWarningVisible) {
-                AlertBanner(text = "未检测到耳机，外放监听可能啸叫", isError = false)
-            }
-
-            Slider(
-                value = snapshot.monitorGain,
-                onValueChange = { onMonitorGainChange(it.roundToInt().toFloat()) },
-                valueRange = AudioMath.MIN_GAIN..AudioMath.MAX_GAIN,
-                enabled = snapshot.monitorEnabled,
-                colors = SliderDefaults.colors(
-                    thumbColor = AppColors.MintBright,
-                    activeTrackColor = AppColors.Mint,
-                    inactiveTrackColor = AppColors.SurfaceAlt,
-                    disabledThumbColor = AppColors.TextMuted,
-                    disabledActiveTrackColor = AppColors.WaveUnplayed
-                ),
-                modifier = Modifier.height(30.dp)
-            )
-        }
-
-        // Event List Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -471,12 +324,12 @@ fun RecordScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("事件清单", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                Text("噪音事件", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                 if (snapshot.events.isNotEmpty()) {
                     Text(
                         text = "清空",
                         fontSize = 13.sp,
-                        color = AppColors.TextMuted,
+                        color = c.textMuted,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { onClearEvents() }
@@ -489,9 +342,9 @@ fun RecordScreen(
 
             if (snapshot.events.isEmpty()) {
                 Text(
-                    text = "超过标记线的噪音将自动记录在这里",
+                    text = "超过 ${AudioMath.formatDbWithUnit(snapshot.thresholdDbfs, calibrationOffset)} 的动静会自动标在这里",
                     fontSize = 12.sp,
-                    color = AppColors.TextMuted,
+                    color = c.textMuted,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             } else {
@@ -499,11 +352,142 @@ fun RecordScreen(
                     snapshot.events.asReversed().take(50).forEach { ev ->
                         EventRow(
                             event = ev,
-                            dbMode = dbMode,
                             calibrationOffset = calibrationOffset,
                             onClick = { onEventClick(ev) }
                         )
                     }
+                }
+            }
+        }
+
+        // Collapsed Optional Controls ("更多调节" - keeps home effortless!)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvanced = !showAdvanced }
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = c.mintBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "更多调节（门限与耳机监听）",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.textPrimary
+                    )
+                }
+                Icon(
+                    imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = c.textMuted
+                )
+            }
+
+            AnimatedVisibility(visible = showAdvanced) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Event threshold slider in positive dB
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("事件标记门限", fontSize = 13.sp, color = c.textSecondary)
+                        Text(
+                            text = AudioMath.formatDbWithUnit(snapshot.thresholdDbfs, calibrationOffset),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.mintBright
+                        )
+                    }
+                    Slider(
+                        value = snapshot.thresholdDbfs,
+                        onValueChange = { onThresholdChange(it.roundToInt().toFloat()) },
+                        valueRange = AudioMath.MIN_THRESHOLD_DBFS..AudioMath.MAX_THRESHOLD_DBFS,
+                        colors = SliderDefaults.colors(
+                            thumbColor = c.mint,
+                            activeTrackColor = c.mint,
+                            inactiveTrackColor = c.surfaceAlt
+                        ),
+                        modifier = Modifier.height(28.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Optional headphone monitor (default OFF, up to 50x)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "耳机监听放大（不影响录音）",
+                            fontSize = 13.sp,
+                            color = c.textSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${snapshot.monitorGain.roundToInt()}×",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.mintBright,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Switch(
+                            checked = snapshot.monitorEnabled,
+                            onCheckedChange = onMonitorEnabledChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = c.onMint,
+                                checkedTrackColor = c.mint,
+                                uncheckedThumbColor = c.textMuted,
+                                uncheckedTrackColor = c.surfaceAlt
+                            )
+                        )
+                    }
+
+                    if (snapshot.speakerWarningVisible) {
+                        AlertBanner(text = "未检测到耳机，外放监听可能产生啸叫", isError = false)
+                    }
+
+                    Slider(
+                        value = snapshot.monitorGain,
+                        onValueChange = { onMonitorGainChange(it.roundToInt().toFloat()) },
+                        valueRange = AudioMath.MIN_GAIN..AudioMath.MAX_GAIN,
+                        enabled = snapshot.monitorEnabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = c.mint,
+                            activeTrackColor = c.mint,
+                            inactiveTrackColor = c.surfaceAlt,
+                            disabledThumbColor = c.textMuted,
+                            disabledActiveTrackColor = c.waveUnplayed
+                        ),
+                        modifier = Modifier.height(28.dp)
+                    )
+
+                    Text(
+                        text = "提示：原始录音保持无损，停录后最高可放大 50× 回放与导出。",
+                        fontSize = 11.sp,
+                        color = c.textMuted
+                    )
                 }
             }
         }
@@ -513,17 +497,17 @@ fun RecordScreen(
 @Composable
 fun EventRow(
     event: NoiseEvent,
-    dbMode: DbDisplayMode,
     calibrationOffset: Float,
     onClick: () -> Unit
 ) {
+    val c = AppTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.PlotBg)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.plotBg)
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -532,10 +516,10 @@ fun EventRow(
                 text = event.label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF1F1105),
+                color = c.orangeFg,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(AppColors.Orange)
+                    .background(c.orangeBg)
                     .padding(horizontal = 7.dp, vertical = 2.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -544,28 +528,30 @@ fun EventRow(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.Monospace,
-                color = AppColors.TextPrimary
+                color = c.textPrimary
             )
         }
         Text(
-            text = "峰值 ${AudioMath.formatDbWithUnit(event.peakDbfs, dbMode, calibrationOffset)}",
+            text = "峰值 ${AudioMath.formatDbWithUnit(event.peakDbfs, calibrationOffset)}",
             fontSize = 13.sp,
-            color = AppColors.TextSecondary
+            fontWeight = FontWeight.Medium,
+            color = c.textSecondary
         )
     }
 }
 
 @Composable
 fun AlertBanner(text: String, isError: Boolean) {
+    val c = AppTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isError) AppColors.DangerBg else AppColors.OrangeBg)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isError) c.dangerBg else c.orangeBg)
             .border(
                 1.dp,
-                if (isError) AppColors.Coral.copy(alpha = 0.45f) else AppColors.Amber.copy(alpha = 0.45f),
-                RoundedCornerShape(10.dp)
+                if (isError) c.coral.copy(alpha = 0.4f) else c.amber.copy(alpha = 0.4f),
+                RoundedCornerShape(12.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -573,14 +559,14 @@ fun AlertBanner(text: String, isError: Boolean) {
         Icon(
             imageVector = Icons.Rounded.Warning,
             contentDescription = null,
-            tint = if (isError) AppColors.DangerText else AppColors.Amber,
+            tint = if (isError) c.dangerText else c.amber,
             modifier = Modifier.size(16.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = text,
             fontSize = 12.sp,
-            color = if (isError) AppColors.DangerText else AppColors.Amber
+            color = if (isError) c.dangerText else c.orangeFg
         )
     }
 }

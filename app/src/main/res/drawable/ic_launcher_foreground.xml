@@ -3,20 +3,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Subtle amber threshold dashed baseline -->
+    <!-- Subtle warm orange dashed threshold line -->
     <path
         android:strokeColor="#F59E0B"
         android:strokeWidth="2.5"
         android:strokeLineCap="round"
-        android:pathData="M24,44L32,44 M38,44L46,44 M62,44L70,44 M76,44L84,44" />
-    <!-- Mint acoustic bars with central spike -->
+        android:pathData="M24,45L32,45 M38,45L45,45 M63,45L70,45 M76,45L84,45" />
+    <!-- Crisp teal acoustic bars with prominent central noise spike -->
     <path
-        android:strokeColor="#34D399"
-        android:strokeWidth="5"
+        android:strokeColor="#0D9488"
+        android:strokeWidth="5.2"
         android:strokeLineCap="round"
-        android:pathData="M28,60L28,68 M37,54L37,72 M46,50L46,74 M54,34L54,78 M62,52L62,72 M71,56L71,70 M80,61L80,67" />
-    <!-- Coral event marker triangle above central spike -->
+        android:pathData="M28,60L28,68 M37,54L37,72 M46,49L46,75 M54,32L54,79 M62,51L62,73 M71,56L71,70 M80,61L80,67" />
+    <!-- Bright coral-orange event spike triangle above center bar -->
     <path
-        android:fillColor="#FB923C"
-        android:pathData="M54,30L49,21L59,21Z" />
+        android:fillColor="#EA580C"
+        android:pathData="M54,28L48.5,19L59.5,19Z" />
 </vector>

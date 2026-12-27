@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Loop
@@ -48,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -59,14 +59,13 @@ import com.noiserecorder.app.audio.AudioMath
 import com.noiserecorder.app.audio.SegmentedPlayer
 import com.noiserecorder.app.export.AudioExporter
 import com.noiserecorder.app.export.WaveformVideoExporter
-import com.noiserecorder.app.model.DbDisplayMode
 import com.noiserecorder.app.model.ExportProgress
 import com.noiserecorder.app.model.ExportResult
 import com.noiserecorder.app.model.RecordingMeta
 import com.noiserecorder.app.storage.RecordingRepository
 import com.noiserecorder.app.storage.SegmentedPcmReader
 import com.noiserecorder.app.ui.components.InteractiveWaveformView
-import com.noiserecorder.app.ui.theme.AppColors
+import com.noiserecorder.app.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,18 +78,24 @@ fun PlaybackScreen(
     meta: RecordingMeta,
     initialSeekMs: Long?,
     repository: RecordingRepository,
-    dbMode: DbDisplayMode,
     calibrationOffset: Float,
+    darkTheme: Boolean,
     initialGain: Float,
     onGainPersisted: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = AppTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val recordingDir = remember(meta.id) { repository.getRecordingDir(meta.id) }
+    val suggestedGain = remember(meta.id, meta.peakDbfs) { AudioMath.suggestPlaybackGain(meta.peakDbfs) }
 
+    // Use max of user's last setting / default 10x, capped cleanly to 50x
+    val startGain = remember(meta.id) {
+        if (initialGain > 1.5f) initialGain else suggestedGain
+    }
     val player = remember(meta.id) {
-        SegmentedPlayer(recordingDir, meta, initialGain)
+        SegmentedPlayer(recordingDir, meta, startGain)
     }
     val playerState by player.state.collectAsState()
 
@@ -104,7 +109,6 @@ fun PlaybackScreen(
     var showLongVideoWarning by remember { mutableStateOf(false) }
     val cancelFlag = remember { AtomicBoolean(false) }
 
-    // Load peaks envelope off main thread (instant even for 8-hour recordings!)
     LaunchedEffect(meta.id) {
         peaks = withContext(Dispatchers.IO) {
             repository.loadWaveformPeaks(meta, targetColumns = 360)
@@ -187,8 +191,8 @@ fun PlaybackScreen(
                         gain = playerState.gain,
                         startMs = effectiveStart,
                         endMs = effectiveEnd,
-                        dbMode = dbMode,
                         calibrationOffset = calibrationOffset,
+                        darkTheme = darkTheme,
                         isCancelled = { cancelFlag.get() },
                         onProgress = { p, detail ->
                             exportProgress = exportProgress.copy(progress = p, detail = detail)
@@ -211,19 +215,19 @@ fun PlaybackScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = 16.dp)
             .padding(bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         exportError?.let { AlertBanner(text = it, isError = true) }
 
-        // Main Playback Card (matches reference screenshot closely!)
+        // Main Playback & Dynamic Waveform Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -231,12 +235,12 @@ fun PlaybackScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("回放", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
+                Text("回放与波形（动态增强）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                 Text(
                     text = AudioMath.formatFullDateTime(meta.startEpochMs),
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = AppColors.TextMuted
+                    color = c.textMuted
                 )
             }
 
@@ -247,7 +251,6 @@ fun PlaybackScreen(
                 durationMs = meta.durationMs,
                 positionMs = playerState.positionMs,
                 events = meta.events,
-                gain = playerState.gain,
                 selectionStartMs = selectionStartMs,
                 selectionEndMs = selectionEndMs,
                 onSeek = { targetMs -> player.seekTo(targetMs) },
@@ -271,16 +274,16 @@ fun PlaybackScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
-                            .background(AppColors.Mint)
+                            .background(c.mint)
                             .clickable { player.togglePlayPause() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playerState.isPlaying) "暂停" else "播放",
-                            tint = Color(0xFF061611),
+                            tint = c.onMint,
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -291,13 +294,13 @@ fun PlaybackScreen(
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
-                            color = AppColors.TextPrimary
+                            color = c.textPrimary
                         )
                         Text(
                             text = "${AudioMath.formatDuration(playerState.positionMs)} / ${AudioMath.formatDuration(meta.durationMs)}",
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = AppColors.TextMuted
+                            color = c.textMuted
                         )
                     }
                 }
@@ -353,41 +356,71 @@ fun PlaybackScreen(
                 Text(
                     text = "已选片段：${AudioMath.formatClock(selStartWall)} – ${AudioMath.formatClock(selEndWall)}（${AudioMath.formatDuration(selectionEndMs!! - selectionStartMs!!)}）",
                     fontSize = 11.sp,
-                    color = AppColors.Amber,
+                    color = c.amber,
                     fontFamily = FontFamily.Monospace
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Playback Gain Slider (1x–20x, real-time soft limiter + 1x reset chip!)
+            // Playback Gain Amplifier Slider (1x–50x with Smart Recommended Chip!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("回放放大", fontSize = 14.sp, color = AppColors.TextPrimary)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (gainInt > 1) {
-                        Text(
-                            text = "回到 1×",
-                            fontSize = 11.sp,
-                            color = AppColors.TextSecondary,
+                Text("声音放大（软限幅防爆音）", fontSize = 14.sp, color = c.textPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (gainInt != suggestedGain.roundToInt()) {
+                        Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(AppColors.SurfaceAlt)
+                                .background(c.mintDim)
+                                .clickable {
+                                    player.setGain(suggestedGain)
+                                    onGainPersisted(suggestedGain)
+                                }
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = null,
+                                tint = c.mintBright,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "推荐 ${suggestedGain.roundToInt()}×",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.mintBright
+                            )
+                        }
+                    }
+                    if (gainInt > 1) {
+                        Text(
+                            text = "1×",
+                            fontSize = 11.sp,
+                            color = c.textSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(c.surfaceAlt)
                                 .clickable {
                                     player.setGain(1f)
                                     onGainPersisted(1f)
                                 }
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
                     Text(
                         text = "${gainInt}×",
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AppColors.MintBright
+                        color = c.mintBright
                     )
                 }
             }
@@ -400,16 +433,16 @@ fun PlaybackScreen(
                 },
                 valueRange = AudioMath.MIN_GAIN..AudioMath.MAX_GAIN,
                 colors = SliderDefaults.colors(
-                    thumbColor = AppColors.MintBright,
-                    activeTrackColor = AppColors.Mint,
-                    inactiveTrackColor = AppColors.SurfaceAlt
+                    thumbColor = c.mint,
+                    activeTrackColor = c.mint,
+                    inactiveTrackColor = c.surfaceAlt
                 ),
                 modifier = Modifier.height(30.dp)
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Export Buttons (matching screenshot layout!)
+            // Export Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -421,8 +454,8 @@ fun PlaybackScreen(
                         .height(46.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.SurfaceAlt,
-                        contentColor = AppColors.TextPrimary
+                        containerColor = c.surfaceAlt,
+                        contentColor = c.textPrimary
                     ),
                     contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
@@ -436,8 +469,8 @@ fun PlaybackScreen(
                         .height(46.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.Mint,
-                        contentColor = Color(0xFF061611)
+                        containerColor = c.mint,
+                        contentColor = c.onMint
                     ),
                     contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
@@ -462,8 +495,8 @@ fun PlaybackScreen(
                     .height(46.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AppColors.SurfaceAlt,
-                    contentColor = AppColors.TextPrimary
+                    containerColor = c.surfaceAlt,
+                    contentColor = c.textPrimary
                 )
             ) {
                 Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -477,28 +510,27 @@ fun PlaybackScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Compact metadata line
             val statusLabel = when {
                 meta.isRecovered -> " · 异常恢复"
                 meta.isLowStorageStopped -> " · 空间不足停止"
                 else -> ""
             }
             Text(
-                text = "录制开始 ${AudioMath.formatFullDateTime(meta.startEpochMs)} · 时长 ${AudioMath.formatDuration(meta.durationMs)} · " +
+                text = "峰值 ${AudioMath.formatDbWithUnit(meta.peakDbfs, calibrationOffset)}(估算) · 时长 ${AudioMath.formatDuration(meta.durationMs)} · " +
                     "大小 ${AudioMath.formatFileSize(meta.totalBytes)} · ${meta.audioSourceName} ${meta.sampleRate / 1000}kHz$statusLabel · 事件 ${meta.eventCount} 次",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
-                color = AppColors.TextMuted
+                color = c.textMuted
             )
         }
 
-        // Event List Card (tap jumps to event and plays!)
+        // Event List Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.Card)
-                .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(c.card)
+                .border(1.dp, c.cardBorder, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -506,22 +538,20 @@ fun PlaybackScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("事件清单", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppColors.TextPrimary)
-                Text("${meta.eventCount} 条", fontSize = 12.sp, color = AppColors.TextMuted)
+                Text("噪音事件", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text("${meta.eventCount} 次", fontSize = 12.sp, color = c.textMuted)
             }
             Spacer(modifier = Modifier.height(8.dp))
 
             if (meta.events.isEmpty()) {
-                Text("此录音无超过门限的事件", fontSize = 12.sp, color = AppColors.TextMuted)
+                Text("此录音无超过门限的噪音事件", fontSize = 12.sp, color = c.textMuted)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     meta.events.forEach { ev ->
                         EventRow(
                             event = ev,
-                            dbMode = dbMode,
                             calibrationOffset = calibrationOffset,
                             onClick = {
-                                // 0.4s pre-roll so the user hears the full footstep onset
                                 val jumpTarget = (ev.offsetMs - 400L).coerceAtLeast(0L)
                                 player.seekTo(jumpTarget, autoPlay = true)
                             }
@@ -532,16 +562,15 @@ fun PlaybackScreen(
         }
     }
 
-    // Long video export warning dialog
     if (showLongVideoWarning) {
         AlertDialog(
             onDismissRequest = { showLongVideoWarning = false },
-            containerColor = AppColors.Card,
-            title = { Text("片段较长", color = AppColors.TextPrimary, fontSize = 17.sp) },
+            containerColor = c.card,
+            title = { Text("片段较长", color = c.textPrimary, fontSize = 17.sp) },
             text = {
                 Text(
                     text = "当前时长 ${AudioMath.formatDuration(effectiveEnd - effectiveStart)}，直接生成 MP4 耗时较长且文件较大。建议先在波形上「选段」截取重点片段再导出。",
-                    color = AppColors.TextSecondary,
+                    color = c.textSecondary,
                     fontSize = 14.sp
                 )
             },
@@ -550,26 +579,25 @@ fun PlaybackScreen(
                     showLongVideoWarning = false
                     startVideoExport()
                 }) {
-                    Text("仍要导出", color = AppColors.Amber)
+                    Text("仍要导出", color = c.amber)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showLongVideoWarning = false }) {
-                    Text("先去选段", color = AppColors.MintBright, fontWeight = FontWeight.SemiBold)
+                    Text("先去选段", color = c.mintBright, fontWeight = FontWeight.SemiBold)
                 }
             }
         )
     }
 
-    // Export Progress Dialog with percentage and Cancel
     if (exportProgress.active) {
         Dialog(onDismissRequest = {}) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(AppColors.Card)
-                    .border(1.dp, AppColors.CardBorder, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(c.card)
+                    .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -577,7 +605,7 @@ fun PlaybackScreen(
                     text = exportProgress.title,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = AppColors.TextPrimary
+                    color = c.textPrimary
                 )
                 LinearProgressIndicator(
                     progress = { exportProgress.progress },
@@ -585,19 +613,19 @@ fun PlaybackScreen(
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(RoundedCornerShape(4.dp)),
-                    color = AppColors.MintBright,
-                    trackColor = AppColors.SurfaceAlt
+                    color = c.mint,
+                    trackColor = c.surfaceAlt
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(exportProgress.detail, fontSize = 12.sp, color = AppColors.TextSecondary)
+                    Text(exportProgress.detail, fontSize = 12.sp, color = c.textSecondary)
                     Text(
                         "${(exportProgress.progress * 100).roundToInt()}%",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AppColors.MintBright
+                        color = c.mintBright
                     )
                 }
                 if (exportProgress.canCancel) {
@@ -605,23 +633,22 @@ fun PlaybackScreen(
                         onClick = { cancelFlag.set(true) },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("取消", color = AppColors.Coral)
+                        Text("取消", color = c.coral)
                     }
                 }
             }
         }
     }
 
-    // Export Complete Dialog with Save hint & Share (WeChat / System)
     exportResult?.let { res ->
         AlertDialog(
             onDismissRequest = { exportResult = null },
-            containerColor = AppColors.Card,
-            title = { Text("导出完成", color = AppColors.MintBright, fontSize = 17.sp) },
+            containerColor = c.card,
+            title = { Text("导出完成", color = c.mintBright, fontSize = 17.sp) },
             text = {
                 Text(
                     text = res.locationHint,
-                    color = AppColors.TextSecondary,
+                    color = c.textSecondary,
                     fontSize = 14.sp
                 )
             },
@@ -637,8 +664,8 @@ fun PlaybackScreen(
                         exportResult = null
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.Mint,
-                        contentColor = Color(0xFF061611)
+                        containerColor = c.mint,
+                        contentColor = c.onMint
                     ),
                     shape = RoundedCornerShape(10.dp)
                 ) {
@@ -649,7 +676,7 @@ fun PlaybackScreen(
             },
             dismissButton = {
                 TextButton(onClick = { exportResult = null }) {
-                    Text("知道了", color = AppColors.TextMuted)
+                    Text("知道了", color = c.textMuted)
                 }
             }
         )
@@ -663,13 +690,14 @@ private fun CompactPillButton(
     active: Boolean,
     onClick: () -> Unit
 ) {
+    val c = AppTheme.colors
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(if (active) AppColors.MintDim else AppColors.SurfaceAlt)
+            .background(if (active) c.mintDim else c.surfaceAlt)
             .border(
                 1.dp,
-                if (active) AppColors.MintBright else AppColors.CardBorder,
+                if (active) c.mint else c.cardBorder,
                 RoundedCornerShape(18.dp)
             )
             .clickable { onClick() }
@@ -679,14 +707,14 @@ private fun CompactPillButton(
         Icon(
             imageVector = icon,
             contentDescription = text,
-            tint = if (active) AppColors.MintBright else AppColors.TextSecondary,
+            tint = if (active) c.mintBright else c.textSecondary,
             modifier = Modifier.size(14.dp)
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = text,
             fontSize = 12.sp,
-            color = if (active) AppColors.MintBright else AppColors.TextPrimary
+            color = if (active) c.mintBright else c.textPrimary
         )
     }
 }

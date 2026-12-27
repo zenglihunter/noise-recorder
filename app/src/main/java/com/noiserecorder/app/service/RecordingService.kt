@@ -315,7 +315,7 @@ class RecordingService : Service() {
         var writer: SegmentWavWriter? = null
 
         try {
-            opened = app.captureEngine.openRecorder()
+            opened = app.captureEngine.openRecorder(app.prefs.audioSourcePreference)
             val sampleRate = opened.sampleRate
             currentAudioSessionId = opened.audioRecord.audioSessionId
             activeDiagnostics = opened.diagnostics
@@ -704,7 +704,7 @@ class RecordingService : Service() {
         )
 
         val peakText = if (peakDbfs <= AudioMath.MIN_DBFS + 0.5f) "-- dB" else {
-            AudioMath.formatDbWithUnit(peakDbfs, app.prefs.dbDisplayMode, app.prefs.calibrationOffsetDb)
+            AudioMath.formatDbWithUnit(peakDbfs, app.prefs.calibrationOffsetDb)
         }
         val startClock = if (recordingStartEpochMs > 0L) AudioMath.formatClock(recordingStartEpochMs) else ""
         val title = if (paused) "录音已暂停（音频中断）" else "正在录制 · $startClock 开始"

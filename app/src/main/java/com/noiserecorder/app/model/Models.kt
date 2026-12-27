@@ -1,21 +1,15 @@
 package com.noiserecorder.app.model
 
-enum class DbDisplayMode {
-    NEGATIVE_DBFS,
-    POSITIVE_ESTIMATED
+enum class AudioSourcePreference(val label: String, val shortDesc: String) {
+    AUTO_UNPROCESSED("纯净优先 (UNPROCESSED)", "减少系统降噪吃掉微弱脚步声，默认推荐"),
+    HIGH_SENSITIVITY_MIC("高灵敏度 (MIC)", "硬件前置增益通常更大，录得更响"),
+    VOICE_RECOGNITION("语音识别 (VOICE_RECOGNITION)", "平衡响度与原始性，适合部分机型")
 }
 
 enum class RecordingState {
     IDLE,
     RECORDING,
     PAUSED_INTERRUPTED
-}
-
-enum class StoppedReason(val label: String) {
-    USER("正常保存"),
-    LOW_STORAGE("空间不足已停止"),
-    RECOVERED("异常中断已恢复"),
-    ERROR("异常停止")
 }
 
 data class AudioSegment(
@@ -51,7 +45,7 @@ data class RecordingMeta(
     val events: List<NoiseEvent>,
     // P1 reserved fields
     val note: String = "",
-    val mode: String = "continuous" // future: "event_only"
+    val mode: String = "continuous"
 ) {
     val eventCount: Int get() = events.size
     val isRecovered: Boolean get() = status == "recovered"
@@ -78,7 +72,7 @@ data class AudioDiagnostics(
 data class ExportProgress(
     val active: Boolean = false,
     val title: String = "",
-    val progress: Float = 0f, // 0..1
+    val progress: Float = 0f,
     val detail: String = "",
     val canCancel: Boolean = true
 )
@@ -100,7 +94,7 @@ data class FutureSettingsStub(
     val eventOnlyMode: Boolean = false,
     val preRollSeconds: Int = 10,
     val postRollSeconds: Int = 20,
-    val autoCleanDays: Int = 0 // 0 = keep forever
+    val autoCleanDays: Int = 0
 )
 
 data class LiveRecordingSnapshot(
@@ -115,7 +109,7 @@ data class LiveRecordingSnapshot(
     val events: List<NoiseEvent> = emptyList(),
     val rollingPoints: List<RollingPoint> = emptyList(),
     val monitorEnabled: Boolean = false,
-    val monitorGain: Float = 1f,
+    val monitorGain: Float = 10f,
     val speakerWarningVisible: Boolean = false,
     val interruptionMessage: String? = null,
     val storageWarningMessage: String? = null,
