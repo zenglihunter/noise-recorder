@@ -23,7 +23,7 @@ class AmbientMonitor(
     private val lock = Any()
 
     companion object {
-        private const val ROLLING_WINDOW_MS = 180_000L
+        private const val ROLLING_WINDOW_MS = 60_000L
         private const val ROLLING_BUCKET_MS = 150L
         private const val UI_EMIT_INTERVAL_MS = 65L
     }

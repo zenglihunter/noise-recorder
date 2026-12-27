@@ -37,7 +37,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Dynamic auto-scaled rolling ~3-minute loudness history curve for the Recording screen.
+ * Dynamic auto-scaled rolling ~1-minute loudness history curve for the Recording screen.
  * Auto-adapts vertical axis to ambient noise floor -> peak so even quiet upstairs footsteps
  * form tall, unmistakable spikes. Displays positive estimated dB only.
  */
@@ -51,7 +51,7 @@ fun RollingLoudnessChart(
     modifier: Modifier = Modifier
 ) {
     val c = AppTheme.colors
-    val windowMs = 180_000L
+    val windowMs = 60_000L
     val density = LocalDensity.current
 
     val labelColorArgb = c.textMuted.toArgb()

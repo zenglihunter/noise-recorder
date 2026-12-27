@@ -303,7 +303,7 @@ fun RecordScreen(
             ) {
                 Text("声音波动曲线", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                 Text(
-                    text = if (isRecording) "录音中 · 最近 3 分钟" else "实时监测 · 最近 3 分钟",
+                    text = if (isRecording) "录音中 · 最近 1 分钟" else "实时监测 · 最近 1 分钟",
                     fontSize = 11.sp,
                     color = c.textMuted
                 )

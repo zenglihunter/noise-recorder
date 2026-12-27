@@ -58,7 +58,7 @@ class RecordingService : Service() {
         private const val NOTIF_ID = 1001
         private const val MIN_START_FREE_BYTES = 80L * 1024L * 1024L
         private const val LOW_STORAGE_STOP_BYTES = 40L * 1024L * 1024L
-        private const val ROLLING_WINDOW_MS = 180_000L // ~3 minutes
+        private const val ROLLING_WINDOW_MS = 60_000L // ~1 minute
         private const val ROLLING_BUCKET_MS = 150L
         private const val STORAGE_CHECK_INTERVAL_MS = 5000L
         private const val META_SAVE_INTERVAL_MS = 4000L
@@ -455,7 +455,7 @@ class RecordingService : Service() {
                     thresholdDbfs = thresholdDbfs
                 )
 
-                // Rolling 3-minute loudness history bucket (peak-preserving so footsteps stay spiky!)
+                // Rolling 1-minute loudness history bucket (peak-preserving so footsteps stay spiky!)
                 if (chunkEpochMs - bucketStartWallMs >= ROLLING_BUCKET_MS) {
                     synchronized(rollingLock) {
                         rollingPoints.addLast(RollingPoint(chunkEpochMs, bucketPeakDbfs))
