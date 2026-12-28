@@ -2,6 +2,28 @@
 
 完全离线的 Android 原生录音应用（Kotlin + Jetpack Compose，minSdk 26 / targetSdk 35），针对楼上低频微弱脚步声记录、实时噪音监测、整夜息屏长录、最高 50× 软限幅放大与降底噪回放，以及波形视频 MP4 导出设计。
 
+> 最新版本直接下载：[noise-recorder-v1.6.2.apk](https://github.com/zenglihunter/noise-recorder/raw/main/releases/noise-recorder-v1.6.2.apk)（约 1.39 MB · Android 8.0+ · 仅 5 项最小权限 · 无联网权限）
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center"><b>实时监测首页</b></td>
+    <td align="center"><b>回放放大与降底噪</b></td>
+    <td align="center"><b>视频库预览与无损裁剪</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/01-monitor-home.jpg" width="240" alt="实时监测首页" /></td>
+    <td align="center"><img src="docs/screenshots/02-playback-denoise.jpg" width="240" alt="回放放大与降底噪" /></td>
+    <td align="center"><img src="docs/screenshots/03-video-player.jpg" width="240" alt="视频库预览与无损裁剪" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>弧形光环 + 发光游标珠<br/>整数分贝 · 30秒/1分钟/2分钟固定坐标</sub></td>
+    <td align="center"><sub>动态增强波形 · 橙色事件标记<br/>1–50× 软限幅放大 · 降底噪开关</sub></td>
+    <td align="center"><sub>独立视频库管理 · 一键分享/存相册<br/>重命名备注 · 无损极速裁剪</sub></td>
+  </tr>
+</table>
+
 ## v1.6.2 弧形光环 + 发光游标珠表盘（彻底解决遮挡）
 
 - **重新设计分贝表盘（方案 A）**：移除贯穿中央数字的长指针与圆心转轴，改为沿着渐变弧形轨道平滑滑动的**发光游标圆点**（随音量自动变色：青绿 / 琥珀 / 珊瑚红），中央超大号整数分贝读数完全无遮挡，视觉更清爽现代。
