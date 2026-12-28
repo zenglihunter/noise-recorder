@@ -8,19 +8,20 @@
 
 <table>
   <tr>
-    <td align="center"><b>实时监测首页</b></td>
-    <td align="center"><b>回放放大与降底噪</b></td>
-    <td align="center"><b>视频库预览与无损裁剪</b></td>
+    <td align="center"><b>首页封面概览</b></td>
+    <td align="center"><b>实时噪音监测</b></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/01-monitor-home.jpg" width="240" alt="实时监测首页" /></td>
-    <td align="center"><img src="docs/screenshots/02-playback-denoise.jpg" width="240" alt="回放放大与降底噪" /></td>
-    <td align="center"><img src="docs/screenshots/03-video-player.jpg" width="240" alt="视频库预览与无损裁剪" /></td>
+    <td align="center"><img src="docs/screenshots/01-cover.jpg" width="320" alt="噪音录制宣传封面" /></td>
+    <td align="center"><img src="docs/screenshots/02-monitor.jpg" width="320" alt="实时噪音监测首页" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>弧形光环 + 发光游标珠<br/>整数分贝 · 30秒/1分钟/2分钟固定坐标</sub></td>
-    <td align="center"><sub>动态增强波形 · 橙色事件标记<br/>1–50× 软限幅放大 · 降底噪开关</sub></td>
-    <td align="center"><sub>独立视频库管理 · 一键分享/存相册<br/>重命名备注 · 无损极速裁剪</sub></td>
+    <td align="center"><b>最高 50× 放大 + 降底噪</b></td>
+    <td align="center"><b>波形视频 MP4 与纯离线保障</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/03-denoise.jpg" width="320" alt="放大50倍与降底噪开关" /></td>
+    <td align="center"><img src="docs/screenshots/04-video-privacy.jpg" width="320" alt="波形视频库与离线隐私保障" /></td>
   </tr>
 </table>
 
