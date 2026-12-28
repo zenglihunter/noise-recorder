@@ -125,3 +125,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 - 分贝读数为基于 dBFS 的估算值（未经过专业声级计校准），仅用于对比声音变化趋势与定位噪音时刻。
 - 若手机 `UNPROCESSED` 音源电平偏低，可在右上角设置中切换为「高灵敏度 (MIC)」，下次录音生效。
 - MP4 导出默认采用 `MediaCodec` H.264 + AAC（1280×720，20 fps，1.8 Mbps），超长录音（>15 分钟）建议先在波形上「选段」截取重点片段再导出。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
